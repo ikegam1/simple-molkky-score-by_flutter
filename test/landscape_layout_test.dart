@@ -1,31 +1,37 @@
 // 縦向き・横向きのレイアウト計算ロジックのユニットテスト
 // 縦向きの動作が変わっていないことを保証する
 // レイアウト切り替えは高さ500px未満を条件とする（向きではなく高さで判定）
+//
+// **縦向きのボタンの高さだけは式を写さない。** ここに写した式は
+// 「0.392 を変えればボタンが縮む」という読み違えを 2026-11-30 まで
+// 隠していた (実際は比の下限が効いていて、高さは幅から決まっていた)。
+// 本物の実装を呼ぶ。詳しくは test/pin_button_layout_test.dart。
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:simple_molkky_score/logic/pin_button_layout.dart';
 
 void main() {
   group('縦向きピンボタン アスペクト比', () {
+    /// 試合画面と同じ手順。**高さは本物の実装に聞く。**
     double portraitAspectRatio({
       required double screenH,
       required double screenW,
     }) {
-      const maxGridH = 0.392; // height * 0.392
-      final h = screenH * maxGridH;
-      final cellH = (h - 8.0 * 2) / 3;
       final cellW = (screenW - 8.0 * 3) / 4;
-      return (cellW / cellH).clamp(1.5, double.infinity);
+      final naturalH = (screenH * 0.392 - 8.0 * 2) / 3;
+      return cellW / pinButtonHeight(naturalH: naturalH, cellW: cellW);
     }
 
-    test('縦長スマホ (390x844) では最小1.5にクランプされる', () {
+    test('縦長スマホ (390x844) では横長のボタンになる', () {
       final ratio = portraitAspectRatio(screenH: 844, screenW: 390);
-      // cellW ≈ 93, cellH ≈ 108 → 0.86 → clamp → 1.5
-      expect(ratio, 1.5);
+      // 2 割詰めたぶん、以前の 1.5 より横長になる。
+      expect(ratio, greaterThan(1.5));
     });
 
-    test('幅広タブレット (768x1024) では自然なアスペクト比になる', () {
+    test('幅広タブレット (768x1024) でも横長', () {
       final ratio = portraitAspectRatio(screenH: 1024, screenW: 768);
-      // cellW ≈ 186, cellH ≈ 131 → 1.42 → clamp → 1.5 (ぎりぎり)
-      expect(ratio, greaterThanOrEqualTo(1.5));
+      expect(ratio, greaterThan(1.5));
     });
 
     test('縦向きは常にアスペクト比が1.5以上', () {
@@ -111,14 +117,30 @@ void main() {
     });
 
     test('縦向きグリッド高さ係数は 0.392 (変更なし)', () {
-      const heightFactor = 0.392;
-      // 変更されていないことを確認
-      expect(heightFactor, closeTo(0.392, 0.001));
+      // **ここで定数を書いて自分と比べても何も確かめたことにならない。**
+      // 実装を読んで確かめる。
+      expect(
+        _mainDart(),
+        contains('MediaQuery.of(context).size.height * 0.392'),
+      );
+    });
+
+    test('**高さの計算が画面に書き戻されていない**', () {
+      // 式を画面に写し直すと、テストの見ているものと実物がずれる。
+      final src = _mainDart();
+      expect(src, contains('pinButtonHeight('));
+      // 横向きは今も clamp(0.8, …) を使うので、縦向きの下限 1.5 だけを見る。
+      expect(
+        RegExp(r'\.clamp\(\s*1\.5\s*,').hasMatch(src),
+        isFalse,
+        reason: '縦向きの古い clamp(1.5, …) が復活している',
+      );
     });
 
     test('縦向きボタンフォントサイズは 26pt (変更なし)', () {
-      const portraitFontSize = 26.0;
-      expect(portraitFontSize, 26.0);
+      expect(_mainDart(), contains('fontSize: 26,'));
     });
   });
 }
+
+String _mainDart() => File('lib/main.dart').readAsStringSync();

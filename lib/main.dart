@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show Random;
+import 'dart:math' show Random, max;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +24,7 @@ import 'models/game_models.dart';
 import 'logic/game_logic.dart';
 import 'logic/two_digit_key_input.dart';
 import 'logic/player_name_history.dart';
+import 'logic/pin_button_layout.dart';
 import 'widgets/match_result_card.dart';
 import 'services/live_match_service.dart';
 import 'pages/live_display_page.dart';
@@ -141,9 +142,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.16.6+162';
+const String _kAppVersion = '1.16.7+163';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.16.6';
+const String _kDisplayVersion = 'v1.16.7';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -5449,10 +5450,20 @@ class _GameScreenState extends State<GameScreen>
               ),
               onPressed: _liveIssuing ? null : _onLiveButtonTap,
             ),
-            TextButton.icon(
+            // **文字を出さない。** 「戦績確認」の 4 文字が AppBar の幅を
+            // 食っていた (ユーザ要望 2026-11-30)。意味は tooltip に残す。
+            IconButton(
+              tooltip: t.get('match_history'),
+              icon: const Icon(Icons.list_alt),
               onPressed: _goToHistory,
-              icon: const Icon(Icons.list_alt, size: 18),
-              label: Text(t.get('match_history')),
+            ),
+            // ボタン操作ガイド。**縦横どちらのレイアウトからもここへ移した。**
+            // 点数ボタンの上に 1 行取っていて、その行ぶんスコア表が狭く
+            // なっていた (ユーザ要望 2026-11-30)。
+            IconButton(
+              tooltip: 'ボタン操作ガイド',
+              icon: const Icon(Icons.info_outline),
+              onPressed: () => _showPinTipsDialog(context),
             ),
           ],
         ),
@@ -5515,18 +5526,6 @@ class _GameScreenState extends State<GameScreen>
                         ),
                         child: Column(
                           children: [
-                            // ℹ️ ヒントボタン
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: IconButton(
-                                icon: const Icon(Icons.info_outline, size: 20),
-                                color: Colors.blueGrey[300],
-                                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                                constraints: const BoxConstraints(),
-                                tooltip: 'ボタン操作ガイド',
-                                onPressed: () => _showPinTipsDialog(context),
-                              ),
-                            ),
                             Expanded(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
@@ -5746,7 +5745,23 @@ class _GameScreenState extends State<GameScreen>
                 ),
                 Expanded(child: _buildScoreTable(t, currentPlayer)),
                 Container(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                  // **下の余白は端末に聞く。固定値にしない。**
+                  //
+                  // この Scaffold には SafeArea が無く、Android 側は
+                  // MainActivity で enableEdgeToEdge() を呼んでいるので、
+                  // システム領域はこちらで避けないと重なる。3 ボタン
+                  // ナビゲーションだと 48dp あり、固定の 16 では「戻る」
+                  // や fault がナビゲーションバーに潜り込む
+                  // (codex 指摘 2026-11-30)。
+                  //
+                  // 元は 32 の決め打ちだった。iPhone のホームインジケータ
+                  // (34pt) にはたまたま足りていたが、根拠が無い。
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    12,
+                    12,
+                    max(12.0, MediaQuery.of(context).viewPadding.bottom),
+                  ),
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     boxShadow: [
@@ -5763,29 +5778,34 @@ class _GameScreenState extends State<GameScreen>
                         _buildMatchTimerWidget(t, fontSize: 30),
                         const SizedBox(height: 8),
                       ],
-                      // ℹ️ ヒントボタン（縦向きレイアウト）
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: IconButton(
-                          icon: const Icon(Icons.info_outline, size: 20),
-                          color: Colors.blueGrey[300],
-                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                          constraints: const BoxConstraints(),
-                          tooltip: 'ボタン操作ガイド',
-                          onPressed: () => _showPinTipsDialog(context),
-                        ),
-                      ),
                       LayoutBuilder(
                         builder: (_, gc) {
                           // 点数ボタングリッド: 4列×3行（1-12）
+                          //
+                          // **ボタンの高さを決めているのは maxGridH では
+                          // ない。** GridView は幅から 1 マスの幅を出し、
+                          // 高さを `幅 / childAspectRatio` で決める。
+                          // maxGridH は比を求めるのに使うだけで、スマホでは
+                          // 自然な比が必ず下限 (1.5) を下回るので、実際の
+                          // 高さは `幅 / 1.5` になる。元の式は要するに
+                          // **min(自然な高さ, 幅 / 1.5)** だった。
+                          //
+                          // そこから 2 割詰める (ユーザ要望 2026-11-30:
+                          // スコア表示の領域が狭すぎる)。表は Expanded な
+                          // ので、空けたぶんがそのまま表の高さになる。
+                          //
+                          // **押せる大きさは割らない。** 幅の狭い端末
+                          // (360pt など) では 2 割引くと 44pt を下回る。
+                          // 下限を切ると押しにくくなるので床を張る。
                           final maxGridH =
                               MediaQuery.of(context).size.height * 0.392;
-                          final cellH = (maxGridH - 8.0 * 2) / 3;
+                          final naturalH = (maxGridH - 8.0 * 2) / 3;
                           final cellW = (gc.maxWidth - 8.0 * 3) / 4;
-                          final aspectRatio = (cellW / cellH).clamp(
-                            1.5,
-                            double.infinity,
+                          final cellH = pinButtonHeight(
+                            naturalH: naturalH,
+                            cellW: cellW,
                           );
+                          final aspectRatio = cellW / cellH;
                           return GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -5937,7 +5957,7 @@ class _GameScreenState extends State<GameScreen>
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 6),
                       Text(
                         t.get('app_title'),
                         style: const TextStyle(
@@ -5946,7 +5966,6 @@ class _GameScreenState extends State<GameScreen>
                           fontWeight: FontWeight.w300,
                         ),
                       ),
-                      const SizedBox(height: 12),
                     ],
                   ),
                 ),
@@ -6121,221 +6140,258 @@ class _GameScreenState extends State<GameScreen>
         final cellW = (playerColW / 2).floorToDouble();
         final headerNameSize = (cellW * 0.14).clamp(9.0, 13.0);
         final headerSubSize = (cellW * 0.11).clamp(8.0, 10.0);
+        // 選手名の見出しは**スクロールしても残す** (ユーザ要望 2026-11-30)。
+        //
+        // 見出しと中身を **別の DataTable** にして、縦スクロールを中身側
+        // だけに掛ける。DataTable には見出しを貼り付ける仕組みが無いので、
+        // これが一番素直になる。
+        //
+        // **横スクロールは外側に 1 つだけ。** 見出しと中身それぞれに
+        // 横スクロールを付けると、2 つの位置を合わせ続ける必要があり
+        // (ScrollController は 1 つの ScrollView にしか付けられない)、
+        // ずれたときに列と名前が食い違う。外に 1 つ置けば物理的にずれない。
+        //
+        // **列幅は両方の表で揃える。** DataTable は列幅を
+        // 「見出しと中身のうち広い方」で決めるので、放っておくと
+        // 見出しだけの表と中身だけの表で幅が変わる。下で中身のセルを
+        // 見出しと同じ幅に固定している。
+        final columns = <DataColumn>[
+          DataColumn(
+            label: SizedBox(width: turnColW, child: Text(t.get('turn_label'))),
+          ),
+          ...widget.match.players.expand((p) {
+            final isCurrentCol = p == currentPlayer;
+            final Color colNameColor;
+            if (p.isDisqualified) {
+              colNameColor = Colors.grey;
+            } else if (isCurrentCol) {
+              colNameColor =
+                  p.consecutiveMisses >= 2 ? Colors.red : Colors.blue;
+            } else {
+              colNameColor = Colors.black;
+            }
+            return [
+              DataColumn(
+                label: Container(
+                  width: playerColW,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        p.name,
+                        style: TextStyle(
+                          fontSize: headerNameSize,
+                          color: colNameColor,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          Text(
+                            t.get('points'),
+                            style: TextStyle(
+                              fontSize: headerSubSize,
+                              color: p.isDisqualified ? Colors.grey : null,
+                            ),
+                          ),
+                          Text(
+                            t.get('total'),
+                            style: TextStyle(
+                              fontSize: headerSubSize,
+                              color: p.isDisqualified ? Colors.grey : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ];
+          }),
+        ];
+
+        final rows = List<DataRow>.generate(currentTurnInSet, (i) {
+          int turn = currentTurnInSet - i;
+          final isCurrent = i == 0;
+          return DataRow(
+            color:
+                isCurrent
+                    ? WidgetStateProperty.all(const Color(0xFFFFF9C4))
+                    : null,
+            cells: [
+              // **見出しと同じ幅に固定する。** そうしないと
+              // 中身だけの表の列が細くなり、見出しとずれる。
+              DataCell(
+                SizedBox(width: turnColW, child: Center(child: Text('$turn'))),
+              ),
+              ...widget.match.players.expand((p) {
+                int score = 0, total = 0;
+                bool hasScore = p.scoreHistory.length >= turn;
+                final isHyakinSet2 =
+                    widget.match.type == MatchType.hyakin &&
+                    widget.match.currentSetIndex == 2;
+                if (hasScore) {
+                  score = p.scoreHistory[turn - 1];
+                  if (isHyakinSet2) {
+                    final pSet1 =
+                        p.setFinalScores.isNotEmpty ? p.setFinalScores[0] : 0;
+                    final pTarget = 100 - pSet1;
+                    final pBurst = 75 - pSet1;
+                    int tmp = 0;
+                    for (int k = 0; k < turn; k++) {
+                      tmp += p.scoreHistory[k];
+                      if (tmp > pTarget) tmp = pBurst;
+                    }
+                    total = pSet1 + tmp;
+                  } else {
+                    int tmp = 0;
+                    for (int k = 0; k < turn; k++) {
+                      tmp += p.scoreHistory[k];
+                      if (tmp > 50) tmp = 25;
+                    }
+                    total = tmp;
+                  }
+                }
+                final fontSize = (cellW * 0.35).clamp(
+                  11.0,
+                  isCurrent ? 17.0 : 15.0,
+                );
+                final isFault = hasScore && score == 0;
+                final isNextThrow =
+                    isCurrent && p == currentPlayer && !hasScore;
+                final Color nextThrowBorderColor;
+                if (p.consecutiveMisses >= 2) {
+                  nextThrowBorderColor = Colors.red;
+                } else if (p.consecutiveMisses == 1) {
+                  nextThrowBorderColor = Colors.orange;
+                } else {
+                  nextThrowBorderColor = Colors.yellow[700]!;
+                }
+                final Color? textColor =
+                    p.isDisqualified
+                        ? Colors.grey
+                        : (isFault ? Colors.red : null);
+                final Color totalTextColor =
+                    p.isDisqualified ? Colors.grey : Colors.black;
+                return [
+                  DataCell(
+                    // 見出し側は playerColW。ここも同じにする。
+                    SizedBox(
+                      width: playerColW,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: cellW,
+                            alignment: Alignment.center,
+                            decoration:
+                                isNextThrow
+                                    ? BoxDecoration(
+                                      border: Border.all(
+                                        color: nextThrowBorderColor,
+                                        width: 2,
+                                      ),
+                                    )
+                                    : null,
+                            child: Builder(
+                              builder: (_) {
+                                if (!hasScore || isFault) {
+                                  return Text(
+                                    isFault ? '―' : '',
+                                    style: TextStyle(
+                                      fontSize: fontSize,
+                                      color: textColor,
+                                      fontWeight:
+                                          isFault ? FontWeight.bold : null,
+                                    ),
+                                  );
+                                }
+                                final turns =
+                                    widget.match.currentSetRecord.turns;
+                                final ann =
+                                    isCurrent
+                                        ? (_turnAnnotations[p.id] ?? 0)
+                                        : (turns.length >= turn
+                                            ? (turns[turn - 1]
+                                                    .scoreAnnotations[p.id] ??
+                                                0)
+                                            : 0);
+                                return _annotatedScoreWidget(
+                                  score,
+                                  ann,
+                                  style: TextStyle(
+                                    fontSize: fontSize,
+                                    color: textColor,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          Container(
+                            width: cellW,
+                            alignment: Alignment.center,
+                            color: const Color(0xFFE3F2FD),
+                            child: Text(
+                              hasScore ? '$total' : '',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: fontSize,
+                                color: totalTextColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ];
+              }),
+            ],
+          );
+        });
+
+        // 2 枚の表で共通の見た目。**どちらかだけ変えると段差になる。**
+        const columnSpacing = 10.0;
+        final tableBorder = TableBorder.all(color: Colors.grey[300]!);
+
         return Container(
           margin: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             border: Border.all(color: Colors.grey[300]!),
           ),
           child: SingleChildScrollView(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columnSpacing: 10,
-                headingRowHeight: 40,
-                dataRowMinHeight: 30,
-                dataRowMaxHeight: 40,
-                border: TableBorder.all(color: Colors.grey[300]!),
-                headingRowColor: WidgetStateProperty.all(
-                  const Color(0xFFE3F2FD),
+            scrollDirection: Axis.horizontal,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 見出しだけの表。行を渡さないと見出し行だけが出る。
+                DataTable(
+                  columnSpacing: columnSpacing,
+                  headingRowHeight: 40,
+                  border: tableBorder,
+                  headingRowColor: WidgetStateProperty.all(
+                    const Color(0xFFE3F2FD),
+                  ),
+                  columns: columns,
+                  rows: const <DataRow>[],
                 ),
-                columns: [
-                  DataColumn(
-                    label: SizedBox(
-                      width: turnColW,
-                      child: Text(t.get('turn_label')),
+                // 中身だけの表。見出しの高さを 0 にして隠す。
+                // **列定義は同じものを渡す** (幅を揃えるため)。
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: DataTable(
+                      columnSpacing: columnSpacing,
+                      headingRowHeight: 0,
+                      dataRowMinHeight: 30,
+                      dataRowMaxHeight: 40,
+                      border: tableBorder,
+                      columns: columns,
+                      rows: rows,
                     ),
                   ),
-                  ...widget.match.players.expand((p) {
-                    final isCurrentCol = p == currentPlayer;
-                    final Color colNameColor;
-                    if (p.isDisqualified) {
-                      colNameColor = Colors.grey;
-                    } else if (isCurrentCol) {
-                      colNameColor =
-                          p.consecutiveMisses >= 2 ? Colors.red : Colors.blue;
-                    } else {
-                      colNameColor = Colors.black;
-                    }
-                    return [
-                      DataColumn(
-                        label: Container(
-                          width: playerColW,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                p.name,
-                                style: TextStyle(
-                                  fontSize: headerNameSize,
-                                  color: colNameColor,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceAround,
-                                children: [
-                                  Text(
-                                    t.get('points'),
-                                    style: TextStyle(
-                                      fontSize: headerSubSize,
-                                      color:
-                                          p.isDisqualified ? Colors.grey : null,
-                                    ),
-                                  ),
-                                  Text(
-                                    t.get('total'),
-                                    style: TextStyle(
-                                      fontSize: headerSubSize,
-                                      color:
-                                          p.isDisqualified ? Colors.grey : null,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ];
-                  }),
-                ],
-                rows: List.generate(currentTurnInSet, (i) {
-                  int turn = currentTurnInSet - i;
-                  final isCurrent = i == 0;
-                  return DataRow(
-                    color:
-                        isCurrent
-                            ? WidgetStateProperty.all(const Color(0xFFFFF9C4))
-                            : null,
-                    cells: [
-                      DataCell(Center(child: Text('$turn'))),
-                      ...widget.match.players.expand((p) {
-                        int score = 0, total = 0;
-                        bool hasScore = p.scoreHistory.length >= turn;
-                        final isHyakinSet2 =
-                            widget.match.type == MatchType.hyakin &&
-                            widget.match.currentSetIndex == 2;
-                        if (hasScore) {
-                          score = p.scoreHistory[turn - 1];
-                          if (isHyakinSet2) {
-                            final pSet1 =
-                                p.setFinalScores.isNotEmpty
-                                    ? p.setFinalScores[0]
-                                    : 0;
-                            final pTarget = 100 - pSet1;
-                            final pBurst = 75 - pSet1;
-                            int tmp = 0;
-                            for (int k = 0; k < turn; k++) {
-                              tmp += p.scoreHistory[k];
-                              if (tmp > pTarget) tmp = pBurst;
-                            }
-                            total = pSet1 + tmp;
-                          } else {
-                            int tmp = 0;
-                            for (int k = 0; k < turn; k++) {
-                              tmp += p.scoreHistory[k];
-                              if (tmp > 50) tmp = 25;
-                            }
-                            total = tmp;
-                          }
-                        }
-                        final fontSize = (cellW * 0.35).clamp(
-                          11.0,
-                          isCurrent ? 17.0 : 15.0,
-                        );
-                        final isFault = hasScore && score == 0;
-                        final isNextThrow =
-                            isCurrent && p == currentPlayer && !hasScore;
-                        final Color nextThrowBorderColor;
-                        if (p.consecutiveMisses >= 2) {
-                          nextThrowBorderColor = Colors.red;
-                        } else if (p.consecutiveMisses == 1) {
-                          nextThrowBorderColor = Colors.orange;
-                        } else {
-                          nextThrowBorderColor = Colors.yellow[700]!;
-                        }
-                        final Color? textColor =
-                            p.isDisqualified
-                                ? Colors.grey
-                                : (isFault ? Colors.red : null);
-                        final Color totalTextColor =
-                            p.isDisqualified ? Colors.grey : Colors.black;
-                        return [
-                          DataCell(
-                            Row(
-                              children: [
-                                Container(
-                                  width: cellW,
-                                  alignment: Alignment.center,
-                                  decoration:
-                                      isNextThrow
-                                          ? BoxDecoration(
-                                            border: Border.all(
-                                              color: nextThrowBorderColor,
-                                              width: 2,
-                                            ),
-                                          )
-                                          : null,
-                                  child: Builder(
-                                    builder: (_) {
-                                      if (!hasScore || isFault) {
-                                        return Text(
-                                          isFault ? '―' : '',
-                                          style: TextStyle(
-                                            fontSize: fontSize,
-                                            color: textColor,
-                                            fontWeight:
-                                                isFault
-                                                    ? FontWeight.bold
-                                                    : null,
-                                          ),
-                                        );
-                                      }
-                                      final turns =
-                                          widget.match.currentSetRecord.turns;
-                                      final ann =
-                                          isCurrent
-                                              ? (_turnAnnotations[p.id] ?? 0)
-                                              : (turns.length >= turn
-                                                  ? (turns[turn - 1]
-                                                          .scoreAnnotations[p
-                                                          .id] ??
-                                                      0)
-                                                  : 0);
-                                      return _annotatedScoreWidget(
-                                        score,
-                                        ann,
-                                        style: TextStyle(
-                                          fontSize: fontSize,
-                                          color: textColor,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                Container(
-                                  width: cellW,
-                                  alignment: Alignment.center,
-                                  color: const Color(0xFFE3F2FD),
-                                  child: Text(
-                                    hasScore ? '$total' : '',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: fontSize,
-                                      color: totalTextColor,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ];
-                      }),
-                    ],
-                  );
-                }),
-              ),
+                ),
+              ],
             ),
           ),
         );
