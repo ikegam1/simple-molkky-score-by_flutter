@@ -55,6 +55,9 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
   flutter_launcher_icons: ^0.14.4
+  # 試合画面を widget テストで描くため (GameScreen が Firestore を持つので
+  # Firebase を初期化しないと組み立てられない)。test/score_table_header_test.dart
+  firebase_core_platform_interface: ^8.1.1
 
 flutter_launcher_icons:
   android: "launcher_icon"
