@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show Random;
+import 'dart:math' show Random, max;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +24,7 @@ import 'models/game_models.dart';
 import 'logic/game_logic.dart';
 import 'logic/two_digit_key_input.dart';
 import 'logic/player_name_history.dart';
+import 'logic/pin_button_layout.dart';
 import 'widgets/match_result_card.dart';
 import 'services/live_match_service.dart';
 import 'pages/live_display_page.dart';
@@ -141,9 +142,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.16.6+162';
+const String _kAppVersion = '1.16.7+163';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.16.6';
+const String _kDisplayVersion = 'v1.16.7';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -5449,10 +5450,20 @@ class _GameScreenState extends State<GameScreen>
               ),
               onPressed: _liveIssuing ? null : _onLiveButtonTap,
             ),
-            TextButton.icon(
+            // **文字を出さない。** 「戦績確認」の 4 文字が AppBar の幅を
+            // 食っていた (ユーザ要望 2026-11-30)。意味は tooltip に残す。
+            IconButton(
+              tooltip: t.get('match_history'),
+              icon: const Icon(Icons.list_alt),
               onPressed: _goToHistory,
-              icon: const Icon(Icons.list_alt, size: 18),
-              label: Text(t.get('match_history')),
+            ),
+            // ボタン操作ガイド。**縦横どちらのレイアウトからもここへ移した。**
+            // 点数ボタンの上に 1 行取っていて、その行ぶんスコア表が狭く
+            // なっていた (ユーザ要望 2026-11-30)。
+            IconButton(
+              tooltip: 'ボタン操作ガイド',
+              icon: const Icon(Icons.info_outline),
+              onPressed: () => _showPinTipsDialog(context),
             ),
           ],
         ),
@@ -5515,18 +5526,6 @@ class _GameScreenState extends State<GameScreen>
                         ),
                         child: Column(
                           children: [
-                            // ℹ️ ヒントボタン
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: IconButton(
-                                icon: const Icon(Icons.info_outline, size: 20),
-                                color: Colors.blueGrey[300],
-                                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-                                constraints: const BoxConstraints(),
-                                tooltip: 'ボタン操作ガイド',
-                                onPressed: () => _showPinTipsDialog(context),
-                              ),
-                            ),
                             Expanded(
                               child: Padding(
                                 padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
@@ -5746,7 +5745,23 @@ class _GameScreenState extends State<GameScreen>
                 ),
                 Expanded(child: _buildScoreTable(t, currentPlayer)),
                 Container(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                  // **下の余白は端末に聞く。固定値にしない。**
+                  //
+                  // この Scaffold には SafeArea が無く、Android 側は
+                  // MainActivity で enableEdgeToEdge() を呼んでいるので、
+                  // システム領域はこちらで避けないと重なる。3 ボタン
+                  // ナビゲーションだと 48dp あり、固定の 16 では「戻る」
+                  // や fault がナビゲーションバーに潜り込む
+                  // (codex 指摘 2026-11-30)。
+                  //
+                  // 元は 32 の決め打ちだった。iPhone のホームインジケータ
+                  // (34pt) にはたまたま足りていたが、根拠が無い。
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    12,
+                    12,
+                    max(12.0, MediaQuery.of(context).viewPadding.bottom),
+                  ),
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     boxShadow: [
@@ -5763,29 +5778,34 @@ class _GameScreenState extends State<GameScreen>
                         _buildMatchTimerWidget(t, fontSize: 30),
                         const SizedBox(height: 8),
                       ],
-                      // ℹ️ ヒントボタン（縦向きレイアウト）
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: IconButton(
-                          icon: const Icon(Icons.info_outline, size: 20),
-                          color: Colors.blueGrey[300],
-                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                          constraints: const BoxConstraints(),
-                          tooltip: 'ボタン操作ガイド',
-                          onPressed: () => _showPinTipsDialog(context),
-                        ),
-                      ),
                       LayoutBuilder(
                         builder: (_, gc) {
                           // 点数ボタングリッド: 4列×3行（1-12）
+                          //
+                          // **ボタンの高さを決めているのは maxGridH では
+                          // ない。** GridView は幅から 1 マスの幅を出し、
+                          // 高さを `幅 / childAspectRatio` で決める。
+                          // maxGridH は比を求めるのに使うだけで、スマホでは
+                          // 自然な比が必ず下限 (1.5) を下回るので、実際の
+                          // 高さは `幅 / 1.5` になる。元の式は要するに
+                          // **min(自然な高さ, 幅 / 1.5)** だった。
+                          //
+                          // そこから 2 割詰める (ユーザ要望 2026-11-30:
+                          // スコア表示の領域が狭すぎる)。表は Expanded な
+                          // ので、空けたぶんがそのまま表の高さになる。
+                          //
+                          // **押せる大きさは割らない。** 幅の狭い端末
+                          // (360pt など) では 2 割引くと 44pt を下回る。
+                          // 下限を切ると押しにくくなるので床を張る。
                           final maxGridH =
                               MediaQuery.of(context).size.height * 0.392;
-                          final cellH = (maxGridH - 8.0 * 2) / 3;
+                          final naturalH = (maxGridH - 8.0 * 2) / 3;
                           final cellW = (gc.maxWidth - 8.0 * 3) / 4;
-                          final aspectRatio = (cellW / cellH).clamp(
-                            1.5,
-                            double.infinity,
+                          final cellH = pinButtonHeight(
+                            naturalH: naturalH,
+                            cellW: cellW,
                           );
+                          final aspectRatio = cellW / cellH;
                           return GridView.builder(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -5937,7 +5957,7 @@ class _GameScreenState extends State<GameScreen>
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 6),
                       Text(
                         t.get('app_title'),
                         style: const TextStyle(
@@ -5946,7 +5966,6 @@ class _GameScreenState extends State<GameScreen>
                           fontWeight: FontWeight.w300,
                         ),
                       ),
-                      const SizedBox(height: 12),
                     ],
                   ),
                 ),
