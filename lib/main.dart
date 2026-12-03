@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.3+168';
+const String _kAppVersion = '1.17.4+169';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.3';
+const String _kDisplayVersion = 'v1.17.4';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -712,6 +712,13 @@ class _SetupScreenState extends State<SetupScreen> {
   // 3 秒無入力タイマー。空欄フォーカス継続でよく使う順の全候補を表示する。
   Timer? _idleSuggestionTimer;
   bool _forceShowAllSuggestions = false;
+
+  /// 候補を手で引っ込めたか。
+  ///
+  /// **出しっぱなしだと邪魔になる** (ユーザ報告 2026-12-03)。
+  /// 候補の外をタップしたら引っ込める。また打ち始めるか、3 秒たてば
+  /// また出る。
+  bool _suggestionsDismissed = false;
   // 空欄フォーカス継続 → 全候補表示までの待機時間。
   static const Duration _kIdleSuggestionDelay = Duration(seconds: 3);
   // ひらがな・カタカナ・英数字・長音のみで構成されているか判定する正規表現。
@@ -981,6 +988,8 @@ class _SetupScreenState extends State<SetupScreen> {
 
   List<PlayerNameHistoryEntry> _currentSuggestions() {
     final input = _nameController.text.trim();
+    // 手で引っ込めている間は出さない。
+    if (_suggestionsDismissed) return const <PlayerNameHistoryEntry>[];
     // 入力欄が空の場合は 3 秒無入力サジェストが有効な時だけ候補を出す。
     if (input.isEmpty && !_forceShowAllSuggestions) {
       return const <PlayerNameHistoryEntry>[];
@@ -1021,6 +1030,8 @@ class _SetupScreenState extends State<SetupScreen> {
       }
     }
 
+    // 打ち始めたら、引っ込めていた候補をまた出してよい。
+    _suggestionsDismissed = false;
     // **ダイアログも描き直す。** ここを親の setState だけにすると、
     // 打っている最中にサジェストが出ない (入力欄はダイアログの中にあり、
     // 別ルートなので親の再ビルドでは更新されない)。
@@ -1051,6 +1062,7 @@ class _SetupScreenState extends State<SetupScreen> {
       if (!_nameFocusNode.hasFocus) return;
       if (_nameController.text.isNotEmpty) return;
       _forceShowAllSuggestions = true;
+      _suggestionsDismissed = false;
       _refreshNameEntry();
     });
   }
@@ -1068,6 +1080,15 @@ class _SetupScreenState extends State<SetupScreen> {
     if (_nameFocusNode.hasFocus) {
       _nameFocusNode.unfocus();
     }
+  }
+
+  /// 候補の外をタップしたときに引っ込める。
+  void _dismissSuggestions() {
+    if (_suggestionsDismissed) return;
+    if (_currentSuggestions().isEmpty) return;
+    _suggestionsDismissed = true;
+    _cancelIdleTimer();
+    _refreshNameEntry();
   }
 
   void _addFromSuggestion(String name) {
@@ -1238,110 +1259,117 @@ class _SetupScreenState extends State<SetupScreen> {
                 title: Text(t.get('player_entry_title')),
                 content: SizedBox(
                   width: 340,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          controller: _nameController,
-                          focusNode: _nameFocusNode,
-                          autofocus: true,
-                          decoration: InputDecoration(
-                            labelText: t.get('player_name'),
-                            border: const OutlineInputBorder(),
-                            isDense: true,
-                            suffixIcon: IconButton(
-                              onPressed: _add,
-                              icon: const Icon(Icons.add_circle),
-                              color: Colors.blueAccent,
+                  // **候補の外をタップしたら引っ込める。**
+                  // 候補の行は TextFieldTapRegion + InkWell なので、
+                  // そちらを押したときはここに来ない。
+                  child: GestureDetector(
+                    onTap: _dismissSuggestions,
+                    behavior: HitTestBehavior.translucent,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextField(
+                            controller: _nameController,
+                            focusNode: _nameFocusNode,
+                            autofocus: true,
+                            decoration: InputDecoration(
+                              labelText: t.get('player_name'),
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                              suffixIcon: IconButton(
+                                onPressed: _add,
+                                icon: const Icon(Icons.add_circle),
+                                color: Colors.blueAccent,
+                              ),
                             ),
+                            onSubmitted: (_) => _add(),
+                            maxLength: 20,
+                            buildCounter:
+                                (
+                                  context, {
+                                  required currentLength,
+                                  required isFocused,
+                                  maxLength,
+                                }) => null,
                           ),
-                          onSubmitted: (_) => _add(),
-                          maxLength: 20,
-                          buildCounter:
-                              (
-                                context, {
-                                required currentLength,
-                                required isFocused,
-                                maxLength,
-                              }) => null,
-                        ),
-                        _buildNameSuggestionCard(dense: true),
-                        if (_registeredPlayers.isNotEmpty) ...[
-                          const Divider(height: 20),
-                          // **チームの組み方もここでやる**
-                          // (ユーザ要望 2026-12-03)。名前を入れた流れで
-                          // そのまま振り分けられる。
-                          _buildTeamModeSection(t),
-                          Text(
-                            t.get(
-                              'player_entry_added',
-                              args: {'n': '${_registeredPlayers.length}'},
+                          _buildNameSuggestionCard(dense: true),
+                          if (_registeredPlayers.isNotEmpty) ...[
+                            const Divider(height: 20),
+                            // **チームの組み方もここでやる**
+                            // (ユーザ要望 2026-12-03)。名前を入れた流れで
+                            // そのまま振り分けられる。
+                            _buildTeamModeSection(t),
+                            Text(
+                              t.get(
+                                'player_entry_added',
+                                args: {'n': '${_registeredPlayers.length}'},
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey,
+                              ),
                             ),
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          // チーム戦のときは 1 行ずつ (振り分けが要るので)。
-                          // そうでなければチップで詰めて出す。
-                          if (_teamMode)
-                            for (final p in List<Player>.from(
-                              _registeredPlayers,
-                            ))
-                              Row(
+                            const SizedBox(height: 4),
+                            // チーム戦のときは 1 行ずつ (振り分けが要るので)。
+                            // そうでなければチップで詰めて出す。
+                            if (_teamMode)
+                              for (final p in List<Player>.from(
+                                _registeredPlayers,
+                              ))
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        p.name,
+                                        style: const TextStyle(fontSize: 13),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    _buildTeamPicker(p, dense: true),
+                                    IconButton(
+                                      icon: const Icon(Icons.close, size: 16),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () {
+                                        _registeredPlayers.removeWhere(
+                                          (e) => e.id == p.id,
+                                        );
+                                        _ensureTeamAssign();
+                                        _savePlayers();
+                                        _refreshNameEntry();
+                                      },
+                                    ),
+                                  ],
+                                )
+                            else
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 2,
                                 children: [
-                                  Expanded(
-                                    child: Text(
-                                      p.name,
-                                      style: const TextStyle(fontSize: 13),
-                                      overflow: TextOverflow.ellipsis,
+                                  for (final p in List<Player>.from(
+                                    _registeredPlayers,
+                                  ))
+                                    Chip(
+                                      label: Text(p.name),
+                                      visualDensity: VisualDensity.compact,
+                                      deleteIcon: const Icon(
+                                        Icons.close,
+                                        size: 16,
+                                      ),
+                                      onDeleted: () {
+                                        _registeredPlayers.removeWhere(
+                                          (e) => e.id == p.id,
+                                        );
+                                        _savePlayers();
+                                        _refreshNameEntry();
+                                      },
                                     ),
-                                  ),
-                                  _buildTeamPicker(p, dense: true),
-                                  IconButton(
-                                    icon: const Icon(Icons.close, size: 16),
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () {
-                                      _registeredPlayers.removeWhere(
-                                        (e) => e.id == p.id,
-                                      );
-                                      _ensureTeamAssign();
-                                      _savePlayers();
-                                      _refreshNameEntry();
-                                    },
-                                  ),
                                 ],
-                              )
-                          else
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 2,
-                              children: [
-                                for (final p in List<Player>.from(
-                                  _registeredPlayers,
-                                ))
-                                  Chip(
-                                    label: Text(p.name),
-                                    visualDensity: VisualDensity.compact,
-                                    deleteIcon: const Icon(
-                                      Icons.close,
-                                      size: 16,
-                                    ),
-                                    onDeleted: () {
-                                      _registeredPlayers.removeWhere(
-                                        (e) => e.id == p.id,
-                                      );
-                                      _savePlayers();
-                                      _refreshNameEntry();
-                                    },
-                                  ),
-                              ],
-                            ),
+                              ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -2032,7 +2060,13 @@ class _SetupScreenState extends State<SetupScreen> {
       _forceShowAllSuggestions = false;
     });
     _pendingRawAlias = '';
-    _cancelIdleTimer();
+    // **止めずに回し直す。**
+    //
+    // ここで止めていたので、履歴から選んだあと待っても候補が出なかった
+    // (ユーザ報告 2026-12-03)。入力欄は空に戻っているので、最初と同じく
+    // 3 秒たったら「よく使う順」を出してよい。
+    // (フォーカスが外れていれば _restartIdleTimer の中で何もしない)
+    _restartIdleTimer();
     _savePlayers();
     // 履歴更新は永続化含めて await せず fire-and-forget。
     _bumpNameHistory(name, alias);
