@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.5+170';
+const String _kAppVersion = '1.17.6+171';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.5';
+const String _kDisplayVersion = 'v1.17.6';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -2117,33 +2117,12 @@ class _SetupScreenState extends State<SetupScreen> {
       }
     }
 
-    // 投げ順ルーレット: ON かつ 2 名以上のときのみ意味を持つ。
-    // ダイアログ内でシャッフルアニメーションを回し、ユーザ確定後に
-    // 新順序で _registeredPlayers を並べ替えてから通常フローへ。
-    if (_useThrowOrderRoulette && _registeredPlayers.length >= 2) {
-      final ordered = await showDialog<List<Player>>(
-        context: context,
-        barrierDismissible: false,
-        builder:
-            (ctx) => _ThrowOrderRouletteDialog(
-              players: List<Player>.from(_registeredPlayers),
-            ),
-      );
-      if (!mounted) return;
-      if (ordered == null) return; // ユーザキャンセル (システム back 等)
-      setState(() {
-        _registeredPlayers
-          ..clear()
-          ..addAll(ordered);
-      });
-    }
-
     // **ここで Player を作り直している。** チーム戦ではここがチームの
     // 組み立て場所になる (codex 指摘 2026-12-03: members の引き継ぎ漏れに注意)。
     //
     // メンバーの id には**名簿のプレイヤー id をそのまま使う**。
     // 試合をまたいで同じ人を指せるので、個人別の成績を積める。
-    final List<Player> playersForMatch =
+    List<Player> playersForMatch =
         _teamMode
             ? buildTeams(
               roster: _registeredPlayers,
@@ -2162,6 +2141,40 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                 )
                 .toList();
+
+    // 投げ順ルーレット: **投げる単位で回す。**
+    //
+    // **チームを組んでから回す。** 以前は名簿 (個人) を混ぜていたが、
+    // そのあとの buildTeams がチーム 1, 2, … の順で組み直すので、
+    // **混ぜてもチームの先攻後攻は変わらなかった** (常にチーム 1 が先攻)。
+    // 変わるのはチーム内の並びだけで、人数の違うチーム同士だと
+    // なおさら不公平になる (ユーザ報告 2026-12-03)。
+    //
+    // チーム内の並びは混ぜない。**直前にダイアログで決めてもらった順**
+    // なので、ルーレットが決めるのは「どのチームが先攻か」だけにする
+    // (ユーザ決定 2026-12-03)。
+    if (_useThrowOrderRoulette && playersForMatch.length >= 2) {
+      final ordered = await showDialog<List<Player>>(
+        context: context,
+        barrierDismissible: false,
+        builder:
+            (ctx) => _ThrowOrderRouletteDialog(
+              players: List<Player>.from(playersForMatch),
+            ),
+      );
+      if (!mounted) return;
+      if (ordered == null) return; // ユーザキャンセル (システム back 等)
+      // 同点時の順位付けに使う initialOrder も投げ順に合わせる。
+      playersForMatch = reindexThrowOrder(ordered);
+      if (!_teamMode) {
+        // 個人戦は名簿の並びにも映す (次に開いたときもこの順)。
+        setState(() {
+          _registeredPlayers
+            ..clear()
+            ..addAll(playersForMatch);
+        });
+      }
+    }
     MolkkyMatch match;
     final isSelfTurnMode = _selectedModeKey == -1 || _selectedModeKey == -3;
     final turnLimit =

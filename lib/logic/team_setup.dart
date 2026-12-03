@@ -51,6 +51,22 @@ List<Player> buildTeams({
   ];
 }
 
+/// 投げ順ルーレットで決まった並びで、**新しい試合用に**作り直す。
+///
+/// `initialOrder` は同点のときの順位付けに使われる (`game_models.dart`)
+/// ので、**投げ順と一致させる**。ここを振り直さないと、抽選で後ろに
+/// なったチームが同点時に先に扱われる。
+///
+/// チームはメンバーを引き継ぐ (別リストにコピーする)。
+///
+/// **進行中の Player には使えない。** 得点も履歴も引き継がないので、
+/// 試合が始まる前にだけ呼ぶこと。
+List<Player> reindexThrowOrder(List<Player> order) => <Player>[
+  for (int i = 0; i < order.length; i++)
+    Player(id: order[i].id, name: order[i].name, initialOrder: i)
+      ..members = List<TeamMember>.from(order[i].members),
+];
+
 /// チーム数の上限。**人数より多いチームは作れない** (空ができるため)。
 int maxTeamCount(int rosterSize) {
   if (rosterSize < 2) return 2;
