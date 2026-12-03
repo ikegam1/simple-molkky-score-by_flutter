@@ -231,4 +231,28 @@ void main() {
       expect(TurnRecord.fromJson(old).throwerIds, isEmpty);
     });
   });
+
+  group('チーム内の投げ順を変える (セット間)', () {
+    test('**並べ替えたら先頭から投げ直す**', () {
+      final t = team('t1', ['A', 'B', 'C']);
+      final m = matchOf([t]);
+      GameLogic.processThrow(t, [1], m); // A が投げた → 次は B
+      expect(t.currentThrower!.name, 'B');
+
+      // 並べ替え (画面側がやることと同じ)
+      t.members = [t.members[2], t.members[0], t.members[1]];
+      t.throwerIndex = 0;
+
+      expect(t.displayName, 'C/A/B');
+      expect(t.currentThrower!.name, 'C');
+    });
+
+    test('**並べ替えても過去の投擲は別人にならない**', () {
+      // 記録は id なので、順番が変わっても指す先は変わらない。
+      final t = team('t1', ['A', 'B', 'C']);
+      final before = t.members[1].id; // B
+      t.members = [t.members[2], t.members[1], t.members[0]];
+      expect(t.members.firstWhere((e) => e.id == before).name, 'B');
+    });
+  });
 }

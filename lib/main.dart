@@ -143,9 +143,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.16.8+164';
+const String _kAppVersion = '1.17.0+165';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.16.8';
+const String _kDisplayVersion = 'v1.17.0';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -293,6 +293,7 @@ class L10n {
       'team_count': 'Teams',
       'team_n': 'Team {n}',
       'team_needs_member': 'Every team needs at least one player',
+      'team_order_edit': 'Throw order in team',
       'player_entry_open': 'Add / edit players ({n})',
       'player_entry_open_empty': 'Add players',
       'player_entry_title': 'Add players',
@@ -421,6 +422,7 @@ class L10n {
       'team_count': 'チーム数',
       'team_n': 'チーム{n}',
       'team_needs_member': '全てのチームに 1 人以上入れてください',
+      'team_order_edit': 'チーム内の投げ順',
       'player_entry_open': 'プレイヤーを追加・編集 ({n}人)',
       'player_entry_open_empty': 'プレイヤーを追加',
       'player_entry_title': 'プレイヤーを追加',
@@ -3912,7 +3914,23 @@ class _GameScreenState extends State<GameScreen>
                           child: ListTile(
                             dense: true,
                             leading: const Icon(Icons.drag_handle, size: 20),
-                            title: Text(reorderList[i].name),
+                            title: Text(reorderList[i].displayName),
+                            trailing:
+                                reorderList[i].isTeam
+                                    ? IconButton(
+                                      icon: const Icon(
+                                        Icons.swap_vert,
+                                        size: 20,
+                                      ),
+                                      tooltip: t.get('team_order_edit'),
+                                      onPressed: () async {
+                                        await _showTeamMemberOrderDialog(
+                                          reorderList[i],
+                                        );
+                                        setDialogState(() {});
+                                      },
+                                    )
+                                    : null,
                           ),
                         ),
                     ],
@@ -5082,7 +5100,27 @@ class _GameScreenState extends State<GameScreen>
                                   Icons.drag_handle,
                                   size: 20,
                                 ),
-                                title: Text(reorderList[i].name),
+                                title: Text(reorderList[i].displayName),
+                                // **チーム内の投げ順もここで変えられる**
+                                // (ユーザ要望 2026-12-03)。別のダイアログに
+                                // するのは、ここが既に並べ替えリストで、
+                                // 中に入れ子にすると掴み分けができないため。
+                                trailing:
+                                    reorderList[i].isTeam
+                                        ? IconButton(
+                                          icon: const Icon(
+                                            Icons.swap_vert,
+                                            size: 20,
+                                          ),
+                                          tooltip: t.get('team_order_edit'),
+                                          onPressed: () async {
+                                            await _showTeamMemberOrderDialog(
+                                              reorderList[i],
+                                            );
+                                            setDialogState(() {});
+                                          },
+                                        )
+                                        : null,
                               ),
                             ),
                         ],
@@ -5406,7 +5444,27 @@ class _GameScreenState extends State<GameScreen>
                                   Icons.drag_handle,
                                   size: 20,
                                 ),
-                                title: Text(reorderList[i].name),
+                                title: Text(reorderList[i].displayName),
+                                // **チーム内の投げ順もここで変えられる**
+                                // (ユーザ要望 2026-12-03)。別のダイアログに
+                                // するのは、ここが既に並べ替えリストで、
+                                // 中に入れ子にすると掴み分けができないため。
+                                trailing:
+                                    reorderList[i].isTeam
+                                        ? IconButton(
+                                          icon: const Icon(
+                                            Icons.swap_vert,
+                                            size: 20,
+                                          ),
+                                          tooltip: t.get('team_order_edit'),
+                                          onPressed: () async {
+                                            await _showTeamMemberOrderDialog(
+                                              reorderList[i],
+                                            );
+                                            setDialogState(() {});
+                                          },
+                                        )
+                                        : null,
                               ),
                             ),
                         ],
@@ -6345,6 +6403,68 @@ class _GameScreenState extends State<GameScreen>
         ),
       ),
     ); // PopScope
+  }
+
+  /// チーム内の投げ順を変えるダイアログ。
+  ///
+  /// 投げ順変更のダイアログから開く (ユーザ要望 2026-12-03)。
+  /// **セットが変わると投げ順は先頭に戻る**ので、ここで並べた順が
+  /// そのまま次のセットで投げる順になる。
+  Future<void> _showTeamMemberOrderDialog(Player team) async {
+    final t = L10n.of(context);
+    final work = List<TeamMember>.from(team.members);
+    await showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder:
+                (ctx, setInner) => AlertDialog(
+                  title: Text(t.get('team_order_edit')),
+                  content: SizedBox(
+                    width: 300,
+                    height: 240,
+                    child: ReorderableListView(
+                      buildDefaultDragHandles: false,
+                      onReorder: (o, n) {
+                        setInner(() {
+                          if (o < n) n -= 1;
+                          work.insert(n, work.removeAt(o));
+                        });
+                      },
+                      children: [
+                        for (int i = 0; i < work.length; i++)
+                          ReorderableDragStartListener(
+                            key: Key(work[i].id),
+                            index: i,
+                            child: ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.drag_handle, size: 20),
+                              title: Text('${i + 1}. ${work[i].name}'),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(t.get('cancel')),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          team.members = work;
+                          // 並べ替えたので先頭から投げ直す。
+                          team.throwerIndex = 0;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('OK'),
+                    ),
+                  ],
+                ),
+          ),
+    );
   }
 
   Widget _buildPlayerInfoCard(
