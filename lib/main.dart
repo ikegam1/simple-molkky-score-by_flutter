@@ -24,6 +24,7 @@ import 'models/game_models.dart';
 import 'logic/game_logic.dart';
 import 'logic/two_digit_key_input.dart';
 import 'logic/player_name_history.dart';
+import 'logic/score_label.dart';
 import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
 import 'widgets/match_result_card.dart';
@@ -143,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.2+167';
+const String _kAppVersion = '1.17.3+168';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.2';
+const String _kDisplayVersion = 'v1.17.3';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -1020,9 +1021,11 @@ class _SetupScreenState extends State<SetupScreen> {
       }
     }
 
-    if (mounted) {
-      setState(() {});
-    }
+    // **ダイアログも描き直す。** ここを親の setState だけにすると、
+    // 打っている最中にサジェストが出ない (入力欄はダイアログの中にあり、
+    // 別ルートなので親の再ビルドでは更新されない)。
+    // ユーザ報告 2026-12-03:「D と打ってもサジェストがなかった」
+    _refreshNameEntry();
   }
 
   void _onFocusChanged() {
@@ -1116,6 +1119,7 @@ class _SetupScreenState extends State<SetupScreen> {
                 });
                 // **切り替えたら残す。** 残さないと開き直すたびに組み直し。
                 _savePlayers();
+                _entryDialogSetState?.call(() {});
               },
             ),
             Text(
@@ -1143,6 +1147,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     _ensureTeamAssign();
                   });
                   _savePlayers();
+                  _entryDialogSetState?.call(() {});
                 },
               ),
             ],
@@ -1187,6 +1192,7 @@ class _SetupScreenState extends State<SetupScreen> {
         if (v == null) return;
         setState(() => _teamAssign[p.id] = v);
         _savePlayers();
+        _entryDialogSetState?.call(() {});
       },
     );
   }
@@ -1264,6 +1270,10 @@ class _SetupScreenState extends State<SetupScreen> {
                         _buildNameSuggestionCard(dense: true),
                         if (_registeredPlayers.isNotEmpty) ...[
                           const Divider(height: 20),
+                          // **チームの組み方もここでやる**
+                          // (ユーザ要望 2026-12-03)。名前を入れた流れで
+                          // そのまま振り分けられる。
+                          _buildTeamModeSection(t),
                           Text(
                             t.get(
                               'player_entry_added',
@@ -1275,27 +1285,61 @@ class _SetupScreenState extends State<SetupScreen> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 2,
-                            children: [
-                              for (final p in List<Player>.from(
-                                _registeredPlayers,
-                              ))
-                                Chip(
-                                  label: Text(p.name),
-                                  visualDensity: VisualDensity.compact,
-                                  deleteIcon: const Icon(Icons.close, size: 16),
-                                  onDeleted: () {
-                                    _registeredPlayers.removeWhere(
-                                      (e) => e.id == p.id,
-                                    );
-                                    _savePlayers();
-                                    _refreshNameEntry();
-                                  },
-                                ),
-                            ],
-                          ),
+                          // チーム戦のときは 1 行ずつ (振り分けが要るので)。
+                          // そうでなければチップで詰めて出す。
+                          if (_teamMode)
+                            for (final p in List<Player>.from(
+                              _registeredPlayers,
+                            ))
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      p.name,
+                                      style: const TextStyle(fontSize: 13),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  _buildTeamPicker(p, dense: true),
+                                  IconButton(
+                                    icon: const Icon(Icons.close, size: 16),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () {
+                                      _registeredPlayers.removeWhere(
+                                        (e) => e.id == p.id,
+                                      );
+                                      _ensureTeamAssign();
+                                      _savePlayers();
+                                      _refreshNameEntry();
+                                    },
+                                  ),
+                                ],
+                              )
+                          else
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 2,
+                              children: [
+                                for (final p in List<Player>.from(
+                                  _registeredPlayers,
+                                ))
+                                  Chip(
+                                    label: Text(p.name),
+                                    visualDensity: VisualDensity.compact,
+                                    deleteIcon: const Icon(
+                                      Icons.close,
+                                      size: 16,
+                                    ),
+                                    onDeleted: () {
+                                      _registeredPlayers.removeWhere(
+                                        (e) => e.id == p.id,
+                                      );
+                                      _savePlayers();
+                                      _refreshNameEntry();
+                                    },
+                                  ),
+                              ],
+                            ),
                         ],
                       ],
                     ),
@@ -2314,27 +2358,19 @@ class _SetupScreenState extends State<SetupScreen> {
                             title: Text(
                               '${i + 1}. ${_registeredPlayers[i].name}',
                             ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_teamMode)
-                                  _buildTeamPicker(_registeredPlayers[i]),
-                                IconButton(
-                                  icon: const Icon(Icons.delete),
-                                  onPressed: () {
-                                    setState(() {
-                                      _registeredPlayers.removeAt(i);
-                                    });
-                                    _savePlayers();
-                                  },
-                                ),
-                              ],
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete),
+                              onPressed: () {
+                                setState(() {
+                                  _registeredPlayers.removeAt(i);
+                                });
+                                _savePlayers();
+                              },
                             ),
                           ),
                       ],
                     ),
                   ),
-                  _buildTeamModeSection(t),
                   // **ここは常に出す。**
                   //
                   // 以前は名前入力にフォーカスがある間だけ隠していた
@@ -2553,24 +2589,14 @@ class _SetupScreenState extends State<SetupScreen> {
                               '${i + 1}. ${_registeredPlayers[i].name}',
                               style: const TextStyle(fontSize: 13),
                             ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_teamMode)
-                                  _buildTeamPicker(
-                                    _registeredPlayers[i],
-                                    dense: true,
-                                  ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete, size: 18),
-                                  onPressed: () {
-                                    setState(() {
-                                      _registeredPlayers.removeAt(i);
-                                    });
-                                    _savePlayers();
-                                  },
-                                ),
-                              ],
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete, size: 18),
+                              onPressed: () {
+                                setState(() {
+                                  _registeredPlayers.removeAt(i);
+                                });
+                                _savePlayers();
+                              },
                             ),
                             dense: true,
                           ),
@@ -2588,7 +2614,6 @@ class _SetupScreenState extends State<SetupScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildTeamModeSection(t, dense: true),
                   // **常に見える。** 縦向きと同じ理由で隠すのをやめた
                   // (名前の入力をダイアログに移したので、この画面で
                   // キーボードが出ない)。
@@ -5717,6 +5742,14 @@ class _GameScreenState extends State<GameScreen>
       color: neonGreen,
       letterSpacing: 1.0,
     );
+    // 2〜3 文字目。**1 文字目より小さく**して、どこまでが名前か分かるように。
+    const tinyStyle = TextStyle(
+      fontSize: 9,
+      fontWeight: FontWeight.w700,
+      fontFamily: 'Courier',
+      color: neonGreen,
+      letterSpacing: 0.5,
+    );
     const sepStyle = TextStyle(
       fontSize: 20,
       fontWeight: FontWeight.w800,
@@ -5739,9 +5772,20 @@ class _GameScreenState extends State<GameScreen>
         scoreText = '${p.currentScore}';
       }
 
+      // **名前は 3 文字ぶん出す。**
+      //
+      // 1 文字だと「ホシノ」と「ホリ」の区別が付かない
+      // (ユーザ要望 2026-12-03)。1 文字目はそのまま、2〜3 文字目を
+      // 小さく添えて「マスラ9 - ホシノ6」のように見せる。
+      //
+      // **チーム戦では表示名 (メンバーを / でつないだもの) から取る。**
+      // `p.name` は「チーム1」なので、全チームが「チ」になってしまう。
+      final label = shortNameLabel(p.displayName);
       final List<InlineSpan> spans = [
-        if (p.name.isNotEmpty)
-          TextSpan(text: '${p.name[0]} ', style: smallStyle),
+        if (label.head.isNotEmpty)
+          TextSpan(text: label.head, style: smallStyle),
+        if (label.tail.isNotEmpty) TextSpan(text: label.tail, style: tinyStyle),
+        if (label.head.isNotEmpty) TextSpan(text: ' ', style: smallStyle),
         TextSpan(text: scoreText, style: bigStyle),
         if (showTotal)
           TextSpan(text: '(${_runningTotal(p)})', style: totalStyle),
@@ -6533,10 +6577,11 @@ class _GameScreenState extends State<GameScreen>
             ? t.get('last_turn')
             : t.get('turn_n', args: {'n': '$currentTurnInSet'});
     final turnColor = _isLastLimitedTurn ? Colors.orange : nameColor;
-    // **チーム戦では「いま投げる人」を大きく出す。**
-    // 「たけうち (ターン1)」のように、次に投げる人の名前だけを見せる
-    // (ユーザ要望 2026-12-03)。チームの顔ぶれはその下に小さく並べ、
-    // **投げる人だけ色を付ける**。
+    // **チーム戦では「いま投げる人」だけを出す。**
+    // 「たけうち (ターン1)」。
+    //
+    // **顔ぶれはここに並べない** (ユーザ要望 2026-12-03: 画面の領域が減る)。
+    // 誰が投げるかは**スコア表のヘッダ**で色を付けて示す。
     final thrower = currentPlayer.currentThrower;
     final headName = thrower?.name ?? currentPlayer.name;
     final nameWidget = RichText(
@@ -6553,30 +6598,7 @@ class _GameScreenState extends State<GameScreen>
         ],
       ),
     );
-    final Widget? teamRosterWidget =
-        currentPlayer.isTeam
-            ? RichText(
-              textAlign: TextAlign.center,
-              text: TextSpan(
-                style: const TextStyle(fontSize: 13, color: Colors.black38),
-                children: [
-                  for (int i = 0; i < currentPlayer.members.length; i++) ...[
-                    if (i > 0) const TextSpan(text: ' / '),
-                    TextSpan(
-                      text: currentPlayer.members[i].name,
-                      style:
-                          currentPlayer.members[i].id == thrower?.id
-                              ? TextStyle(
-                                color: nameColor,
-                                fontWeight: FontWeight.bold,
-                              )
-                              : null,
-                    ),
-                  ],
-                ],
-              ),
-            )
-            : null;
+
     return Container(
       width: double.infinity,
       padding: padding,
@@ -6612,11 +6634,6 @@ class _GameScreenState extends State<GameScreen>
             )
           else
             nameWidget,
-          if (teamRosterWidget != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 2.0),
-              child: teamRosterWidget,
-            ),
           if (reachMsg != null)
             Padding(
               padding: const EdgeInsets.only(top: 4.0),
@@ -6752,15 +6769,41 @@ class _GameScreenState extends State<GameScreen>
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        // チーム戦ではメンバーを / でつないだ名前。
-                        p.displayName,
-                        style: TextStyle(
-                          fontSize: headerNameSize,
-                          color: colNameColor,
-                          fontWeight: FontWeight.bold,
+                      // **チーム戦では、次に投げる人だけ色を変える。**
+                      // 投擲者の表示はここに寄せた (ユーザ要望 2026-12-03:
+                      // プレイヤー名の下に顔ぶれを並べると画面が狭くなる)。
+                      if (p.isTeam)
+                        RichText(
+                          textAlign: TextAlign.center,
+                          text: TextSpan(
+                            style: TextStyle(
+                              fontSize: headerNameSize,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black38,
+                            ),
+                            children: [
+                              for (int mi = 0; mi < p.members.length; mi++) ...[
+                                if (mi > 0) const TextSpan(text: '/'),
+                                TextSpan(
+                                  text: p.members[mi].name,
+                                  style:
+                                      p.members[mi].id == p.currentThrower?.id
+                                          ? TextStyle(color: colNameColor)
+                                          : null,
+                                ),
+                              ],
+                            ],
+                          ),
+                        )
+                      else
+                        Text(
+                          p.displayName,
+                          style: TextStyle(
+                            fontSize: headerNameSize,
+                            color: colNameColor,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
-                      ),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
