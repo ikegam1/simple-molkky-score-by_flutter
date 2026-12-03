@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 
 import '../logic/match_stats.dart';
 import '../logic/result_image_scale.dart';
+import '../logic/player_stats.dart';
 import '../models/game_models.dart';
 import '../utils/image_downloader.dart';
 import '../utils/photo_permission.dart';
@@ -95,6 +96,19 @@ class MatchResultCard extends StatelessWidget {
           // ── 成績サマリー ──
           _StatsTable(players: sorted, sets: sets, isHyakin: isHyakin),
           const SizedBox(height: 16),
+
+          // ── 個人別 (チーム戦のときだけ) ──
+          if (players.any((p) => p.isTeam)) ...[
+            const Text(
+              '個人別',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            _PlayerStatsTable(
+              stats: buildPlayerStats(players: players, sets: sets),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           // ── セット詳細 ──
           for (final set in sets) ...[
@@ -618,4 +632,60 @@ class _DownloadableMatchResultState extends State<DownloadableMatchResult> {
       ],
     );
   }
+}
+
+// ── 個人別の成績 (チーム戦) ──────────────────────────────────────
+//
+// **チームの得点を割り振ったものではない。** モルックはバーストで 25 点に
+// 戻るので、チームの持ち点は投擲の足し算になっていない。ここに出るのは
+// **その人が倒したピンの素点の合計**。
+//
+// 投げていない人は行だけ出して値は「—」。0 投を「平均 0 点」と出すと、
+// 本当に 0 点だった人と区別が付かない (ユーザ決定 2026-12-03)。
+class _PlayerStatsTable extends StatelessWidget {
+  const _PlayerStatsTable({required this.stats});
+  final List<PlayerStats> stats;
+
+  @override
+  Widget build(BuildContext context) {
+    return Table(
+      columnWidths: const {
+        0: FlexColumnWidth(),
+        1: FixedColumnWidth(40),
+        2: FixedColumnWidth(44),
+        3: FixedColumnWidth(44),
+        4: FixedColumnWidth(48),
+      },
+      children: [
+        TableRow(
+          decoration: const BoxDecoration(color: Color(0xFFE3F2FD)),
+          children: [_h('名前'), _h('投'), _h('合計'), _h('平均'), _h('ミス率')],
+        ),
+        for (final s in stats)
+          TableRow(
+            children: [
+              _c(s.name, align: TextAlign.left),
+              _c('${s.throws}'),
+              _c('${s.totalPoints}'),
+              _c(formatPlayerAverage(s)),
+              _c(formatPlayerMissRate(s)),
+            ],
+          ),
+      ],
+    );
+  }
+
+  static Widget _h(String t) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+    child: Text(
+      t,
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+    ),
+  );
+
+  static Widget _c(String t, {TextAlign align = TextAlign.center}) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+    child: Text(t, textAlign: align, style: const TextStyle(fontSize: 11)),
+  );
 }
