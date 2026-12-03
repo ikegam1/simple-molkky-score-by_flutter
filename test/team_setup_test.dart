@@ -156,4 +156,50 @@ void main() {
       }
     });
   });
+
+  group('ルーレットの並びで作り直す', () {
+    List<Player> twoTeams() => buildTeams(
+      roster: roster(['A', 'B', 'C']),
+      teamCount: 2,
+      assign: {'p0': 0, 'p1': 0, 'p2': 1},
+      nameFor: (n) => 'チーム$n',
+    );
+
+    test('**initialOrder は投げ順に振り直す**', () {
+      // 同点のときの順位付けに使われる。振り直さないと、抽選で後ろに
+      // なったチームが同点時に先に扱われる。
+      final shuffled = twoTeams().reversed.toList();
+      final out = reindexThrowOrder(shuffled);
+      expect(out.map((e) => e.name), ['チーム2', 'チーム1']);
+      expect(out.map((e) => e.initialOrder), [0, 1]);
+    });
+
+    test('**チームの id とメンバーは変わらない**', () {
+      // id が変わると戦績の個人別が別人になる。
+      final out = reindexThrowOrder(twoTeams().reversed.toList());
+      expect(out[0].id, 'team-1');
+      expect(out[0].members.map((e) => e.id), ['p2']);
+      expect(out[1].id, 'team-0');
+      expect(out[1].members.map((e) => e.id), ['p0', 'p1']);
+    });
+
+    test('**メンバーの並びは混ぜない** (ユーザ決定 2026-12-03 案A)', () {
+      final out = reindexThrowOrder(twoTeams());
+      expect(out[0].members.map((e) => e.name), ['A', 'B']);
+    });
+
+    test('members は別リストにコピーする (元を触らない)', () {
+      final src = twoTeams();
+      final out = reindexThrowOrder(src);
+      out[0].members.clear();
+      expect(src[0].members, isNotEmpty);
+    });
+
+    test('個人戦でも通る (メンバーは空のまま)', () {
+      final out = reindexThrowOrder(roster(['A', 'B']).reversed.toList());
+      expect(out.map((e) => e.name), ['B', 'A']);
+      expect(out.every((e) => e.members.isEmpty), isTrue);
+      expect(out.map((e) => e.initialOrder), [0, 1]);
+    });
+  });
 }
