@@ -44,6 +44,10 @@ class PostMatchSnapshot {
                   'setsWon': p == setWinner ? p.setsWon - 1 : p.setsWon,
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
+                  // **巻き戻しに要る。** 無いとミス回数と失格が戻せない
+                  // (ユーザ報告 2026-12-03)。main.dart 側の
+                  // _saveMatchEndSnapshot には元から入っていた。
+                  'missSnapshot': List<int>.from(p.missSnapshot),
                   'matchScoreHistoryLen': p.matchScoreHistory.length,
                   // 試合終了処理の finalize で +1 されているため、-1 補正
                   'setFinalScoresLen':
@@ -101,6 +105,10 @@ PostMatchUndoResult applyPostMatchUndo(
     p.setsWon = ps['setsWon'] as int;
     p.scoreHistory = List<int>.from(ps['scoreHistory'] as List);
     p.scoreSnapshot = List<int>.from(ps['scoreSnapshot'] as List);
+    // **missSnapshot も戻す。** 無いと下で巻き戻せない。
+    // (0.6.x 以前のスナップショットには無いので空で埋める)
+    final missRaw = ps['missSnapshot'];
+    p.missSnapshot = missRaw is List ? List<int>.from(missRaw) : <int>[];
     while (p.matchScoreHistory.length > (ps['matchScoreHistoryLen'] as int)) {
       p.matchScoreHistory.removeLast();
     }
@@ -128,6 +136,13 @@ PostMatchUndoResult applyPostMatchUndo(
           p.currentScore = p.scoreSnapshot.removeLast();
         }
         if (p.matchScoreHistory.isNotEmpty) p.matchScoreHistory.removeLast();
+        // **ミス回数と失格も戻す** (ユーザ報告 2026-12-03)。
+        // 3 ミスで決着した試合を戻すと、その選手が失格のままになり
+        // 入力できなくなっていた。戻し方は通常の Undo と同じ。
+        if (p.missSnapshot.isNotEmpty) {
+          p.consecutiveMisses = p.missSnapshot.removeLast();
+          p.isDisqualified = p.consecutiveMisses >= match.maxMisses;
+        }
       }
     }
   }
