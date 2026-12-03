@@ -131,6 +131,26 @@ void main() {
     expect(find.text('チーム2'), findsOneWidget, reason: '変えていない方は既定のまま');
   });
 
+  testWidgets('**`DRAW` という名前は使わせない**', (tester) async {
+    // 戦績は勝者の欄が `DRAW` かどうかで引き分けを見分けている。
+    // この名前のチームが勝つと、引き分けとして記録される
+    // (codex 指摘 2026-12-03)。
+    await pumpSetup(tester);
+    await addThreePlayers(tester, team: true);
+    await enableRoulette(tester);
+
+    await tester.tap(find.text('ゲーム開始'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'DRAW');
+    await tester.pumpAndSettle();
+    await tester.tap(startInDialog());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('DRAW'), findsNothing, reason: '予約語が通っている');
+    expect(find.text('チーム1'), findsOneWidget, reason: '既定に戻していない');
+  });
+
   testWidgets('**キャンセルしたら始まらない**', (tester) async {
     await pumpSetup(tester);
     await addThreePlayers(tester, team: true);

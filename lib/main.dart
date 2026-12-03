@@ -1214,10 +1214,15 @@ class _SetupScreenState extends State<SetupScreen> {
 
   /// このチーム番号 (0 始まり) の名前。付けていなければ既定の「チーム1」。
   String _teamNameFor(int ti, L10n t) {
-    if (ti < _teamNames.length && _teamNames[ti].trim().isNotEmpty) {
-      return _teamNames[ti].trim();
-    }
-    return t.get('team_n', args: {'n': '${ti + 1}'});
+    final fallback = t.get('team_n', args: {'n': '${ti + 1}'});
+    if (ti >= _teamNames.length) return fallback;
+    final name = _teamNames[ti].trim();
+    if (name.isEmpty) return fallback;
+    // **`DRAW` という名前は使わせない。** 戦績は勝者の欄が `DRAW` か
+    // どうかで引き分けを見分けているので、この名前のチームが勝つと
+    // 引き分けとして記録される (codex 指摘 2026-12-03)。
+    if (name.toUpperCase() == 'DRAW') return fallback;
+    return name;
   }
 
   /// チーム名を決めるダイアログ。**ゲーム開始を押した直後**に挟む
