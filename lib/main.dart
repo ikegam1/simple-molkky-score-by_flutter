@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.4+169';
+const String _kAppVersion = '1.17.5+170';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.4';
+const String _kDisplayVersion = 'v1.17.5';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -1265,16 +1265,21 @@ class _SetupScreenState extends State<SetupScreen> {
           (ctx) => StatefulBuilder(
             builder: (ctx, setDialog) {
               _entryDialogSetState = setDialog;
-              return AlertDialog(
-                title: Text(t.get('player_entry_title')),
-                content: SizedBox(
-                  width: 340,
-                  // **候補の外をタップしたら引っ込める。**
-                  // 候補の行は TextFieldTapRegion + InkWell なので、
-                  // そちらを押したときはここに来ない。
-                  child: GestureDetector(
-                    onTap: _dismissSuggestions,
-                    behavior: HitTestBehavior.translucent,
+              // **ダイアログの中ならどこを押しても引っ込める**
+              // (ユーザ報告 2026-12-03)。タイトルのあたりや
+              // 「閉じる」の横の余白も「外」。content の中だけ見ていると
+              // そこが拾えない。
+              //
+              // behavior は既定 (deferToChild) のまま。AlertDialog の
+              // まわりは透明なので、バリアのタップ (= ダイアログを閉じる)
+              // を奪わない。候補の行と「閉じる」はそれぞれ自前でタップを
+              // 取るので、ここには来ない。
+              return GestureDetector(
+                onTap: _dismissSuggestions,
+                child: AlertDialog(
+                  title: Text(t.get('player_entry_title')),
+                  content: SizedBox(
+                    width: 340,
                     child: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -1382,13 +1387,13 @@ class _SetupScreenState extends State<SetupScreen> {
                       ),
                     ),
                   ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(ctx).pop(),
+                      child: Text(t.get('player_entry_close')),
+                    ),
+                  ],
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: Text(t.get('player_entry_close')),
-                  ),
-                ],
               );
             },
           ),
