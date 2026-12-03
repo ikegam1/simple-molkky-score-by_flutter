@@ -7298,8 +7298,11 @@ class HistoryPage extends StatelessWidget {
 
   /// 引き分けだったか。
   ///
-  /// **古い戦績は `winnerName` が `DRAW`** で引き分けを表していた。
-  /// 読むときはそちらも受け付ける ([_isDraw])。
+  /// **ここでは `winnerName == 'DRAW'` を見ない。** 古い戦績の
+  /// 書き方 (勝者の欄に `DRAW`) は、読み込む側の `isDrawRecord` が
+  /// 吸収してここに渡してくる。ここでも見てしまうと、
+  /// **「DRAW」という名前が勝った記録が引き分けに化ける**
+  /// (codex 指摘 2026-12-03)。
   final bool isDraw;
   final bool isSelf5Turn;
   final bool isSelf6Turn;
@@ -7334,9 +7337,6 @@ class HistoryPage extends StatelessWidget {
     this.matchTypeName,
     this.isIncomplete = false,
   });
-
-  /// 引き分けか。**古い戦績は勝者の欄が `DRAW`** なので、そちらも見る。
-  bool get _isDraw => isDraw || winnerName == 'DRAW';
 
   Map<String, int> _finalSetWins(List<Player> allPlayers) {
     final wins = <String, int>{for (var p in allPlayers) p.id: 0};
@@ -7469,7 +7469,7 @@ class HistoryPage extends StatelessWidget {
     Map<String, int> totals,
     Map<String, int> wins,
   ) {
-    if (_isDraw) return L10n.of(context).get('match_draw');
+    if (isDraw) return L10n.of(context).get('match_draw');
     if (winnerName != null &&
         winnerName!.trim().isNotEmpty &&
         winnerName != 'None')
@@ -7594,8 +7594,8 @@ class HistoryPage extends StatelessWidget {
               DownloadableMatchResult(
                 players: allPlayers,
                 sets: visibleSets,
-                isMatchDraw: _isDraw,
-                winnerName: _isDraw ? '' : (winnerName ?? ''),
+                isMatchDraw: isDraw,
+                winnerName: isDraw ? '' : (winnerName ?? ''),
                 matchTypeName: matchTypeName ?? '',
                 // **試合の日付を渡す。** 渡さないと「今日」が入る。
                 playedAt: match?.startTime ?? startTime,
