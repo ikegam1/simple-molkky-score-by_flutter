@@ -106502,7 +106502,12 @@ if(q.length!==0)q.pop()
 q=k.x
 if(q.length!==0)k.d=q.pop()
 q=k.z
-if(q.length!==0)q.pop()}}}f.R(new A.aDQ(f,e))},
+if(q.length!==0)q.pop()
+q=k.y
+if(q.length!==0){q=q.pop()
+k.e=q
+f.a.toString
+k.f=q>=3}}}}f.R(new A.aDQ(f,e))},
 aq0(a){A.h6(null,!0,new A.aDe(A.dC(a)),a,t.z)},
 Yp(){var s=this
 if(s.r)return
@@ -106560,7 +106565,7 @@ f=$.aPJ().yO()
 J.c0(k,"endTime",new A.mn(f,f))
 J.c0(k,"matchType",o.a.c.f.L())
 J.c0(k,"consecutiveSuccesses",n.as)
-J.c0(k,"appVersion","1.16.7+163")
+J.c0(k,"appVersion","1.16.8+164")
 J.c0(k,"platform",A.b0k())
 if(n.r!=null)J.c0(k,"turnLimitPerSet",n.r)
 if(n.w!=null)J.c0(k,"matchTimeLimitSeconds",n.w)
@@ -106631,7 +106636,7 @@ J.c0(k,"limit",n.e)
 J.c0(k,"completed",a0)
 if(a0){g=a==null?null:a.b
 if(g==null)g="DRAW"
-J.c0(k,"winner",g)}J.c0(k,"appVersion","1.16.7+163")
+J.c0(k,"winner",g)}J.c0(k,"appVersion","1.16.8+164")
 J.c0(k,"platform",A.b0k())
 if(n.r!=null)J.c0(k,"turnLimitPerSet",n.r)
 if(n.w!=null)J.c0(k,"matchTimeLimitSeconds",n.w)
@@ -108471,7 +108476,7 @@ case 5:c=o
 case 4:if(!c&&a.e!=null){q=A.aRU(a)
 if(q!=null)q.iB(B.abJ)}return A.w(null,r)}})
 return A.x($async$vP,r)},
-N(a){var s,r,q=this,p=null,o=q.c,n=o?10:11,m=o?9:10,l=q.d,k=l.length===0?"v1.16.7":"Firebase ID: "+B.d.ag(l,0,8)+"  \xb7  v1.16.7"
+N(a){var s,r,q=this,p=null,o=q.c,n=o?10:11,m=o?9:10,l=q.d,k=l.length===0?"v1.16.8":"Firebase ID: "+B.d.ag(l,0,8)+"  \xb7  v1.16.8"
 l=t.p
 s=A.b([q.If(B.hx,n,"\u30d7\u30e9\u30a4\u30d0\u30b7\u30fc\u30dd\u30ea\u30b7\u30fc / Privacy Policy",new A.aJN(q,a))],l)
 if(q.e)B.b.K(s,A.b([A.U(" / ",p,p,p,A.c5(p,p,B.hx,p,p,p,p,p,p,p,p,n,p,p,p,p,p,!0,p,p,p,p,p,p,p,p),p,p),q.If(B.hx,n,"\u30b5\u30a4\u30f3\u30a2\u30a6\u30c8",q.f),A.U(" / ",p,p,p,A.c5(p,p,B.hx,p,p,p,p,p,p,p,p,n,p,p,p,p,p,!0,p,p,p,p,p,p,p,p),p,p),q.If(B.r8,n,"\u30a2\u30ab\u30a6\u30f3\u30c8\u524a\u9664",q.r)],l))
