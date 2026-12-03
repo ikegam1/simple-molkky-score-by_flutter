@@ -143,9 +143,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.0+165';
+const String _kAppVersion = '1.17.1+166';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.0';
+const String _kDisplayVersion = 'v1.17.1';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -723,6 +723,7 @@ class _SetupScreenState extends State<SetupScreen> {
     _nameFocusNode.addListener(_onFocusChanged);
     _initApp();
     _loadNameHistory();
+    _loadTeamSettings();
     _loadResumable();
   }
 
@@ -893,6 +894,36 @@ class _SetupScreenState extends State<SetupScreen> {
             .map((p) => jsonEncode({'id': p.id, 'name': p.name}))
             .toList();
     await prefs.setStringList('saved_players_v2', jsonList);
+    // **チームの設定も一緒に残す。** 名簿だけ残って割り当てが消えると、
+    // 開き直すたびに組み直すことになる。
+    await prefs.setBool('team_mode', _teamMode);
+    await prefs.setInt('team_count', _teamCount);
+    await prefs.setString('team_assign', jsonEncode(_teamAssign));
+  }
+
+  Future<void> _loadTeamSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final raw = prefs.getString('team_assign');
+    setState(() {
+      _teamMode = prefs.getBool('team_mode') ?? false;
+      _teamCount = prefs.getInt('team_count') ?? 2;
+      _teamAssign.clear();
+      if (raw != null && raw.isNotEmpty) {
+        try {
+          final m = jsonDecode(raw);
+          if (m is Map) {
+            m.forEach((k, v) {
+              if (v is num) _teamAssign['$k'] = v.toInt();
+            });
+          }
+        } catch (_) {
+          // 壊れていたら既定 (未設定) で始める。
+        }
+      }
+      // 名簿が変わっていることがあるので、辻褄を合わせる。
+      if (_teamMode) _ensureTeamAssign();
+    });
   }
 
   Future<void> _loadNameHistory() async {
@@ -1083,6 +1114,8 @@ class _SetupScreenState extends State<SetupScreen> {
                   _teamMode = v ?? false;
                   if (_teamMode) _ensureTeamAssign();
                 });
+                // **切り替えたら残す。** 残さないと開き直すたびに組み直し。
+                _savePlayers();
               },
             ),
             Text(
@@ -1109,6 +1142,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     _teamCount = v;
                     _ensureTeamAssign();
                   });
+                  _savePlayers();
                 },
               ),
             ],
@@ -1152,6 +1186,7 @@ class _SetupScreenState extends State<SetupScreen> {
       onChanged: (v) {
         if (v == null) return;
         setState(() => _teamAssign[p.id] = v);
+        _savePlayers();
       },
     );
   }
@@ -4715,10 +4750,15 @@ class _GameScreenState extends State<GameScreen>
                       widget.match.players
                           .map(
                             (p) => Player(
-                              id: p.id,
-                              name: p.name,
-                              initialOrder: p.initialOrder,
-                            ),
+                                id: p.id,
+                                name: p.name,
+                                initialOrder: p.initialOrder,
+                              )
+                              // **Player を作り直すところでは members を
+                              // 引き継ぐ** (codex 指摘 2026-12-03)。
+                              // いまは自己ターン = 個人戦なので空だが、
+                              // 落とす作りにしておくと後で必ず踏む。
+                              ..members = List<TeamMember>.from(p.members),
                           )
                           .toList();
                   Navigator.pushReplacement(
@@ -4910,6 +4950,11 @@ class _GameScreenState extends State<GameScreen>
                   (p) => {
                     'id': p.id,
                     'name': p.name,
+                    // **チーム戦ではメンバーも残す。**
+                    // 無いと、戦績を開いたときに「チーム1」としか出せない。
+                    // 個人別の集計にも要る (誰が居たチームか分からないため)。
+                    if (p.isTeam)
+                      'members': p.members.map((e) => e.toJson()).toList(),
                     'setsWon': p.setsWon,
                     'totalScore': p.totalMatchScore,
                   },
@@ -4933,6 +4978,11 @@ class _GameScreenState extends State<GameScreen>
                                     t.systemCalculatedPlayerIds.toList(),
                                 if (t.scoreAnnotations.isNotEmpty)
                                   'annotations': t.scoreAnnotations,
+                                // **誰が投げたか。個人別の成績はここからしか
+                                // 作れない** (得点履歴はセットごとに消えるため)。
+                                // 個人戦では空なので書かない。
+                                if (t.throwerIds.isNotEmpty)
+                                  'throwerIds': t.throwerIds,
                               },
                             )
                             .toList(),
@@ -7933,6 +7983,16 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
             // **結果カードを組み立てるのに要る。** セット勝数と各セットの
             // 最終点が無いと、サマリー表が全部 0 になる。
             player.setsWon = (p['setsWon'] as int?) ?? 0;
+            // チーム戦の記録ならメンバーも戻す。**無ければ個人戦**
+            // (チーム戦より前の戦績はそのまま開ける)。
+            player.members =
+                ((p['members'] as List?) ?? const [])
+                    .map(
+                      (e) => TeamMember.fromJson(
+                        Map<String, dynamic>.from(e as Map),
+                      ),
+                    )
+                    .toList();
             return player;
           }).toList();
       final mType = data['matchType'] ?? '';
@@ -7961,6 +8021,16 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                       t['annotations'] != null
                           ? Map<String, int>.from(t['annotations'])
                           : {},
+                  // 古い記録には無い。**推測で埋めない** (誰が投げたか
+                  // 分からない投擲は個人別の集計から外す)。
+                  throwerIds:
+                      t['throwerIds'] != null
+                          ? Map<String, String>.from(
+                            (t['throwerIds'] as Map).map(
+                              (k, v) => MapEntry('$k', '$v'),
+                            ),
+                          )
+                          : const <String, String>{},
                 ),
               ),
             );
