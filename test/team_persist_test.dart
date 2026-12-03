@@ -1,4 +1,8 @@
-// チーム設定が残るかのテスト。
+// チーム設定のテスト。
+//
+// **チームの組み方はプレイヤー入力ダイアログの中にある**
+// (ユーザ要望 2026-12-03: 名前を入れた流れでそのまま振り分けたい)。
+// なのでダイアログを開いたまま操作する。
 //
 // **名簿だけ残って割り当てが消えると、開き直すたびに組み直すことになる。**
 //
@@ -28,12 +32,27 @@ Future<void> pumpWithPlayers(WidgetTester tester, List<String> names) async {
     await tester.tap(find.byIcon(Icons.add_circle));
     await tester.pumpAndSettle();
   }
-  await tester.tap(find.text('閉じる'));
-  await tester.pumpAndSettle();
+  // **閉じない。** チームの設定はこのダイアログの中にある。
 }
 
-/// チーム戦のチェックボックス。投げ順ルーレットより前に出る。
-Finder teamCheckbox() => find.byType(Checkbox).first;
+/// チーム戦のチェックボックス。
+///
+/// **ダイアログの中に限定する。** 後ろのトップ画面にも投げ順ルーレットの
+/// チェックボックスがあり、木の順ではそちらが先に来る。
+Finder teamCheckbox() =>
+    find
+        .descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Checkbox),
+        )
+        .first;
+
+/// ダイアログの中の数え上げ。
+int countInDialog(WidgetTester tester, Finder f) =>
+    find
+        .descendant(of: find.byType(AlertDialog), matching: f)
+        .evaluate()
+        .length;
 
 /// チーム戦を望む状態にする。
 ///
@@ -42,6 +61,9 @@ Finder teamCheckbox() => find.byType(Checkbox).first;
 Future<void> setTeamMode(WidgetTester tester, bool on) async {
   final cb = tester.widget<Checkbox>(teamCheckbox());
   if ((cb.value ?? false) != on) {
+    // ダイアログの中はスクロールする。見える所まで持ってくる。
+    await tester.ensureVisible(teamCheckbox());
+    await tester.pumpAndSettle();
     await tester.tap(teamCheckbox());
     await tester.pumpAndSettle();
   }
@@ -88,9 +110,9 @@ void main() {
     await pumpWithPlayers(tester, ['A', 'B']);
     // **数で見ないで差分で見る。** DropdownButtonFormField は中で
     // DropdownButton を作るので、試合形式などの 3 つも引っかかる。
-    final before = find.byType(DropdownButton<int>).evaluate().length;
+    final before = countInDialog(tester, find.byType(DropdownButton<int>));
     await setTeamMode(tester, true);
-    final after = find.byType(DropdownButton<int>).evaluate().length;
+    final after = countInDialog(tester, find.byType(DropdownButton<int>));
     expect(after - before, 3, reason: 'チーム数 + 2 人ぶんの選択が出るはず');
   });
 
@@ -98,7 +120,9 @@ void main() {
     // 「1 人が連続で投げる」モードなのでチームと噛み合わない。
     await pumpWithPlayers(tester, ['A', 'B']);
     await setTeamMode(tester, true);
-    // 開いて、自己ターンの行が灰色 (= 選べない) になっていることを見る。
+    // 試合形式はトップ画面にあるので、いちど閉じてから開く。
+    await tester.tap(find.text('閉じる'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<int>).first);
     await tester.pumpAndSettle();
     final selfTurnText = find.textContaining('セルフ5ターン');

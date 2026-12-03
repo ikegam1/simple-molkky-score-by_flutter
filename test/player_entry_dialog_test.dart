@@ -116,6 +116,39 @@ void main() {
     expect(find.textContaining('1人'), findsOneWidget);
   });
 
+  testWidgets('**打っている最中にサジェストが出る**', (tester) async {
+    // ユーザ報告 2026-12-03:「D と打ってもサジェストがなかった」
+    // 入力欄はダイアログの中にあり、**親の setState では更新されない**。
+    await pumpSetup(tester);
+    await tester.tap(find.byIcon(Icons.person_add_alt));
+    await tester.pumpAndSettle();
+
+    // いちど登録して履歴を作り、外してから打ち直す。
+    await tester.enterText(find.byType(TextField), 'ダイスケ');
+    await tester.tap(find.byIcon(Icons.add_circle));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Chip),
+        matching: find.byIcon(Icons.close),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    // **ダイアログの中を見る。** AppBar にも履歴アイコンがあるので、
+    // 画面全体から探すと素通りする。
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('ダイスケ'),
+      ),
+      findsOneWidget,
+      reason: '打っている最中にサジェストが出ていない',
+    );
+  });
+
   group('隠す条件が復活していないか (実装を読む)', () {
     String src() => File('lib/main.dart').readAsStringSync();
 
