@@ -716,8 +716,11 @@ class _SetupScreenState extends State<SetupScreen> {
   /// 候補を手で引っ込めたか。
   ///
   /// **出しっぱなしだと邪魔になる** (ユーザ報告 2026-12-03)。
-  /// 候補の外をタップしたら引っ込める。また打ち始めるか、3 秒たてば
-  /// また出る。
+  /// 候補の外をタップしたら引っ込める。
+  ///
+  /// **3 秒たっても戻さない。** 意図して消したのに勝手に出てくると
+  /// 消した意味が無い (ユーザ指示 2026-12-03)。**また打ち始めたときだけ**
+  /// 戻す。
   bool _suggestionsDismissed = false;
   // 空欄フォーカス継続 → 全候補表示までの待機時間。
   static const Duration _kIdleSuggestionDelay = Duration(seconds: 3);
@@ -1061,8 +1064,15 @@ class _SetupScreenState extends State<SetupScreen> {
       if (!mounted) return;
       if (!_nameFocusNode.hasFocus) return;
       if (_nameController.text.isNotEmpty) return;
+      // **手で引っ込めたものは戻さない** (ユーザ指示 2026-12-03)。
+      // 「邪魔だから消した」のに 3 秒でまた出てきたら消した意味が無い。
+      // また打ち始めたときだけ戻す。
+      //
+      // **いまは二重の歯止め。** 引っ込めた時点で `_cancelIdleTimer()` を
+      // 呼んでいるので、ここには来ない。タイマーを回し直す経路が
+      // あとから増えたときのために置いてある。
+      if (_suggestionsDismissed) return;
       _forceShowAllSuggestions = true;
-      _suggestionsDismissed = false;
       _refreshNameEntry();
     });
   }

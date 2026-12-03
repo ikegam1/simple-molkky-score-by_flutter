@@ -198,6 +198,44 @@ void main() {
     expect(suggestionCount(tester), 0, reason: '外をタップしても消えない');
   });
 
+  testWidgets('**引っ込めたら 3 秒たっても戻らない**', (tester) async {
+    // ユーザ指示 2026-12-03:「①のパターンは意図的に消しているので、
+    // 3秒経っても出ないほうがいい」
+    await setupWithHistory(tester);
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('追加済み'));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0);
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0, reason: '消したのに勝手に出てきた');
+  });
+
+  testWidgets('**引っ込めたあと入力欄を触り直しても戻らない**', (tester) async {
+    // 消したあとに入力欄を触っても出てこない、という振る舞いを固定する。
+    //
+    // **いまの実装では、引っ込めた時点でタイマーを止めているので、
+    // これは二重の歯止めの方で守られている。** タイマーを回し直す経路が
+    // あとから増えたときに、ここで気付けるようにしておく。
+    await setupWithHistory(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0), reason: '前提: 出ている');
+
+    await tester.tap(find.textContaining('追加済み'));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0);
+
+    // 入力欄を触り直す (フォーカスが入り直してタイマーが回る)。
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0, reason: '消したのに勝手に出てきた');
+  });
+
   testWidgets('引っ込めたあと打ち直せばまた出る', (tester) async {
     await setupWithHistory(tester);
     await tester.enterText(find.byType(TextField), 'ダ');
