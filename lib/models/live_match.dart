@@ -41,7 +41,9 @@ class LivePlayer {
     final history = p.scoreHistory;
     final start = history.length > 3 ? history.length - 3 : 0;
     return LivePlayer(
-      name: p.name,
+      // チーム戦ではメンバーを / でつないだ名前を流す。
+      // (視聴側は LivePlayer.name をそのまま出すだけ)
+      name: p.displayName,
       currentScore: p.currentScore,
       setsWon: p.setsWon,
       recentThrows: history.sublist(start),

@@ -141,7 +141,7 @@ class _SummaryTable extends StatelessWidget {
             ),
             children: [
               _cell('${i + 1}'),
-              _cell(players[i].name, align: TextAlign.left),
+              _cell(players[i].displayName, align: TextAlign.left),
               _cell('${players[i].setsWon}'),
               _cell('${players[i].totalMatchScore}'),
             ],
@@ -217,7 +217,7 @@ class _StatsTable extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  p.name,
+                  p.displayName,
                   style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
@@ -324,7 +324,9 @@ class _SetDetailSection extends StatelessWidget {
                 _cell('T', bold: true),
                 ...ordered.map(
                   (p) => _cell(
-                    p.name.length > 6 ? '${p.name.substring(0, 6)}…' : p.name,
+                    p.displayName.length > 6
+                        ? '${p.displayName.substring(0, 6)}…'
+                        : p.displayName,
                     bold: true,
                   ),
                 ),
