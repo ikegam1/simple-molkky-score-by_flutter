@@ -142,9 +142,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.16.7+163';
+const String _kAppVersion = '1.16.8+164';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.16.7';
+const String _kDisplayVersion = 'v1.16.8';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -4073,6 +4073,22 @@ class _GameScreenState extends State<GameScreen>
           if (p.scoreSnapshot.isNotEmpty)
             p.currentScore = p.scoreSnapshot.removeLast();
           if (p.matchScoreHistory.isNotEmpty) p.matchScoreHistory.removeLast();
+          // **ミス回数と失格も戻す。**
+          //
+          // ここが抜けていた (ユーザ報告 2026-12-03)。3 ミスで決着した試合を
+          // 「間違いだった」と戻すと、得点と履歴は戻るのに
+          // **その選手が失格のままで入力できなくなる**。
+          //
+          // 上の snap.playerStates から戻す値は**決着した時点のもの**
+          // (= 失格済み) なので、投擲を取り消すこの場で戻さないと
+          // 失格が残る。すぐ上の自動計算の枝では戻していたのに、
+          // 手で投げた枝だけ抜けていた。
+          //
+          // 戻し方は通常の Undo (_undo) と同じにする。
+          if (p.missSnapshot.isNotEmpty) {
+            p.consecutiveMisses = p.missSnapshot.removeLast();
+            p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
+          }
         }
       }
     }
