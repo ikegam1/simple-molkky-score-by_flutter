@@ -1,3 +1,20 @@
+/// チームのメンバー 1 人。
+///
+/// **id を持つのが肝。** 並び順 (添字) で覚えると、セット間でチーム内の
+/// 投げ順を変えた瞬間に、**過去の投擲が別人の成績になる**
+/// (codex 指摘 2026-12-03)。記録は必ず id で持つ。
+class TeamMember {
+  final String id;
+  final String name;
+
+  const TeamMember({required this.id, required this.name});
+
+  Map<String, dynamic> toJson() => <String, dynamic>{'id': id, 'name': name};
+
+  factory TeamMember.fromJson(Map<String, dynamic> j) =>
+      TeamMember(id: '${j['id']}', name: '${j['name']}');
+}
+
 class Player {
   final String id;
   final String name;
@@ -18,7 +35,63 @@ class Player {
   List<int> matchScoreHistory = [];
   List<int> setFinalScores = [];
 
+  /// チームのメンバー。**空なら個人戦**。
+  ///
+  /// チーム戦では、この Player が「チーム」そのものになる。
+  /// 得点・バースト・3 連続ミス失格・セット勝利は**すべてチーム単位**
+  /// (公式ルール。ユーザ確認 2026-12-03) なので、**得点まわりのロジックは
+  /// 個人戦と完全に同じものが使える**。個人は「今回それを投げる人」でしかない。
+  List<TeamMember> members = [];
+
+  /// 次に投げる人の位置 (members の添字)。
+  List<TeamMember> get _m => members;
+  int throwerIndex = 0;
+
+  /// 投擲ごとの「投げる前の throwerIndex」。undo 用。
+  /// scoreSnapshot / missSnapshot と 1:1 で動く。
+  List<int> throwerSnapshot = [];
+
   Player({required this.id, required this.name, required this.initialOrder});
+
+  bool get isTeam => _m.isNotEmpty;
+
+  /// 画面に出す名前。チームなら `たけうち/たけし/マスラオ`。
+  String get displayName => isTeam ? _m.map((e) => e.name).join('/') : name;
+
+  /// 次に投げる人。個人戦なら null。
+  TeamMember? get currentThrower =>
+      isTeam ? _m[throwerIndex % _m.length] : null;
+
+  /// 投げる直前に呼ぶ。**取り消しのための控えを 3 本まとめて積む。**
+  ///
+  /// 以前は得点とミス数を別々に積んでいて、片方を足し忘れる事故があった。
+  /// 投擲者も足したので、**積む場所を 1 か所にまとめた**
+  /// (codex 指摘 2026-12-03: 投擲処理は 37 点ルールや 100 均など
+  /// 複数の経路があり、末尾に足すだけでは漏れる)。
+  void beginThrow() {
+    scoreSnapshot.add(currentScore);
+    missSnapshot.add(consecutiveMisses);
+    throwerSnapshot.add(throwerIndex);
+  }
+
+  /// 投げ終わりに呼ぶ。得点を記録して、**次の人に回す**。
+  void endThrow(int points) {
+    scoreHistory.add(points);
+    if (isTeam) throwerIndex = (throwerIndex + 1) % _m.length;
+  }
+
+  /// 直前の投擲を取り消したときに、投擲者の位置を戻す。
+  ///
+  /// **得点とミス数の巻き戻しは呼び元が持っている** (経路ごとに作法が
+  /// 違うため)。ここは投擲者だけを戻す。
+  void undoThrowerStep() {
+    if (throwerSnapshot.isNotEmpty) {
+      throwerIndex = throwerSnapshot.removeLast();
+    } else if (isTeam) {
+      // 控えが無い = 想定外。**推測で動かさない。**
+      throwerIndex = 0;
+    }
+  }
 
   int get totalMatchScore => setFinalScores.fold(0, (a, b) => a + b);
   int get totalMatchThrows => matchScoreHistory.length;
@@ -30,6 +103,9 @@ class Player {
     scoreHistory = [];
     scoreSnapshot = [];
     missSnapshot = [];
+    // チーム内の投げ順は**セットごとに先頭へ戻す** (ユーザ決定 2026-12-03)。
+    throwerIndex = 0;
+    throwerSnapshot = [];
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -44,6 +120,9 @@ class Player {
     'scoreSnapshot': scoreSnapshot,
     'missSnapshot': missSnapshot,
     'matchScoreHistory': matchScoreHistory,
+    'members': members.map((e) => e.toJson()).toList(),
+    'throwerIndex': throwerIndex,
+    'throwerSnapshot': throwerSnapshot,
     'setFinalScores': setFinalScores,
   };
 
@@ -67,6 +146,18 @@ class Player {
     p.setFinalScores = List<int>.from(
       (j['setFinalScores'] as List?) ?? const [],
     );
+    // **古いデータには members が無い。** 無ければ個人戦として読む
+    // (チーム戦を入れる前のスナップショットや戦績がそのまま開ける)。
+    p.members =
+        ((j['members'] as List?) ?? const [])
+            .map(
+              (e) => TeamMember.fromJson(Map<String, dynamic>.from(e as Map)),
+            )
+            .toList();
+    p.throwerIndex = (j['throwerIndex'] as num?)?.toInt() ?? 0;
+    p.throwerSnapshot = List<int>.from(
+      (j['throwerSnapshot'] as List?) ?? const [],
+    );
     return p;
   }
 }
@@ -78,18 +169,30 @@ class TurnRecord {
   // 0=通常 / 1=◯囲み（単品狙い成功） / 2=□囲み（本数ガシャ成功）
   final Map<String, int> scoreAnnotations;
 
+  /// このターンに**実際に投げた人**。`チーム id → メンバー id`。
+  ///
+  /// **個人別の成績はここからしか作れない。** Player.scoreHistory は
+  /// `resetForNewSet()` で消えるので、セットを越える記録は SetRecord 側に
+  /// 残すしかない (codex 指摘 2026-12-03)。
+  ///
+  /// 個人戦では空。チームでも、システムが埋めた得点には入れない。
+  final Map<String, String> throwerIds;
+
   TurnRecord(
     this.turnNumber,
     this.scores, {
     Set<String>? systemCalculated,
     Map<String, int>? scoreAnnotations,
+    Map<String, String>? throwerIds,
   }) : systemCalculatedPlayerIds = systemCalculated ?? {},
-       scoreAnnotations = scoreAnnotations ?? {};
+       scoreAnnotations = scoreAnnotations ?? {},
+       throwerIds = throwerIds ?? {};
   Map<String, dynamic> toJson() => <String, dynamic>{
     'turnNumber': turnNumber,
     'scores': scores,
     'systemCalculatedPlayerIds': systemCalculatedPlayerIds.toList(),
     'scoreAnnotations': scoreAnnotations,
+    'throwerIds': throwerIds,
   };
 
   factory TurnRecord.fromJson(Map<String, dynamic> j) => TurnRecord(
@@ -105,6 +208,12 @@ class TurnRecord {
             (k, v) => MapEntry('$k', (v as num).toInt()),
           ) ??
           const {},
+    ),
+    // 古い記録には無い。**無いものを推測で埋めない** (誰が投げたか
+    // 分からない投擲は、個人別の集計から外す)。
+    throwerIds: Map<String, String>.from(
+      (j['throwerIds'] as Map?)?.map((k, v) => MapEntry('$k', '$v')) ??
+          const <String, String>{},
     ),
   );
 }

@@ -24,6 +24,7 @@ import 'models/game_models.dart';
 import 'logic/game_logic.dart';
 import 'logic/two_digit_key_input.dart';
 import 'logic/player_name_history.dart';
+import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
 import 'widgets/match_result_card.dart';
 import 'services/live_match_service.dart';
@@ -142,9 +143,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.16.8+164';
+const String _kAppVersion = '1.17.0+165';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.16.8';
+const String _kDisplayVersion = 'v1.17.0';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -288,6 +289,16 @@ class L10n {
       'no_history': 'No match history yet.',
       'error': 'Error: {msg}',
       'max_players_reached': 'Max 8 players allowed',
+      'team_mode': 'Team match',
+      'team_count': 'Teams',
+      'team_n': 'Team {n}',
+      'team_needs_member': 'Every team needs at least one player',
+      'team_order_edit': 'Throw order in team',
+      'player_entry_open': 'Add / edit players ({n})',
+      'player_entry_open_empty': 'Add players',
+      'player_entry_title': 'Add players',
+      'player_entry_added': 'Added ({n})',
+      'player_entry_close': 'Close',
       'duplicate_name': 'Name already exists',
       'name_too_long': 'Max 20 characters',
       'reorder_hint': 'Adjust throw order for next set',
@@ -407,6 +418,16 @@ class L10n {
       'no_history': 'まだ戦績がありません',
       'error': 'エラー: {msg}',
       'max_players_reached': '最大8人まで登録可能です',
+      'team_mode': 'チーム戦',
+      'team_count': 'チーム数',
+      'team_n': 'チーム{n}',
+      'team_needs_member': '全てのチームに 1 人以上入れてください',
+      'team_order_edit': 'チーム内の投げ順',
+      'player_entry_open': 'プレイヤーを追加・編集 ({n}人)',
+      'player_entry_open_empty': 'プレイヤーを追加',
+      'player_entry_title': 'プレイヤーを追加',
+      'player_entry_added': '追加済み ({n}人)',
+      'player_entry_close': '閉じる',
       'duplicate_name': 'その名前は既に登録されています',
       'name_too_long': '名前は20文字以内で入力してください',
       'reorder_hint': '次セットの投げ順を調整できます',
@@ -655,6 +676,19 @@ class _SetupScreenState extends State<SetupScreen> {
   final TextEditingController _nameController = TextEditingController();
   final FocusNode _nameFocusNode = FocusNode();
   int _selectedModeKey = 3;
+
+  /// チーム戦かどうか。
+  ///
+  /// **名簿 (_registeredPlayers) は個人のまま持つ。** チームは試合を
+  /// 始めるときに組み立てる。こうすると履歴・並べ替え・保存の仕組みを
+  /// そのまま使える。
+  bool _teamMode = false;
+
+  /// チームの数。
+  int _teamCount = 2;
+
+  /// 誰がどのチームか。`プレイヤー id → チームの番号 (0 始まり)`。
+  final Map<String, int> _teamAssign = <String, int>{};
   int _selectedTurnLimit = 0;
   int _selectedTimeLimitMinutes = 0;
   String _firebaseUid = "";
@@ -898,18 +932,18 @@ class _SetupScreenState extends State<SetupScreen> {
       alias: alias.isEmpty ? null : alias,
     );
     if (!mounted) return;
-    setState(() {
-      _nameHistory = updated;
-    });
+    _nameHistory = updated;
+    // 開いているダイアログも描き直す (履歴はそちらに出ている)。
+    _refreshNameEntry();
     await _saveNameHistory();
   }
 
   Future<void> _removeHistoryEntry(String name) async {
     final updated = removePlayerNameHistoryEntry(_nameHistory, name);
     if (!mounted) return;
-    setState(() {
-      _nameHistory = updated;
-    });
+    _nameHistory = updated;
+    // 開いているダイアログも描き直す (履歴はそちらに出ている)。
+    _refreshNameEntry();
     await _saveNameHistory();
   }
 
@@ -972,7 +1006,7 @@ class _SetupScreenState extends State<SetupScreen> {
     // フォーカス状態に応じて Dropdown 群の表示/非表示や
     // 3 秒サジェスト表示を反映するため、常に再ビルドをかける。
     if (mounted) {
-      setState(() {});
+      _refreshNameEntry();
     }
   }
 
@@ -982,7 +1016,8 @@ class _SetupScreenState extends State<SetupScreen> {
       if (!mounted) return;
       if (!_nameFocusNode.hasFocus) return;
       if (_nameController.text.isNotEmpty) return;
-      setState(() => _forceShowAllSuggestions = true);
+      _forceShowAllSuggestions = true;
+      _refreshNameEntry();
     });
   }
 
@@ -1007,6 +1042,245 @@ class _SetupScreenState extends State<SetupScreen> {
     // 直接名前で追加。_nameController.text 経由にすると
     // 直後の再ビルド／フォーカス変化と race して空文字を読むケースがある。
     _addNamed(name);
+  }
+
+  /// 開いている入力ダイアログを描き直すための口。
+  ///
+  /// **ダイアログは別ルートなので、親の setState では更新されない。**
+  /// サジェストの絞り込み・3 秒後の全件表示・追加/削除はすべて親の state
+  /// で動いているので、ここを経由して両方を描き直す。
+  StateSetter? _entryDialogSetState;
+
+  /// 名前入力まわりの再描画。開いているダイアログも一緒に描き直す。
+  void _refreshNameEntry() {
+    if (!mounted) return;
+    setState(() {});
+    _entryDialogSetState?.call(() {});
+  }
+
+  /// プレイヤー入力ダイアログを開くボタン。
+  ///
+  /// **入力欄をこの画面から追い出すのが目的。** 以前はここに TextField が
+  /// あり、フォーカス中だけ試合形式の選択を隠していた。ところがゲーム開始
+  /// ボタンは出たままだったので、**試合形式を見ないまま開始できてしまう**
+  /// (ユーザ報告 2026-12-03)。
+  /// チーム戦の切り替えとチーム数。
+  ///
+  /// **名簿は個人のまま**で、誰がどのチームかだけをここで決める。
+  /// チームは試合を始めるときに組み立てる。
+  Widget _buildTeamModeSection(L10n t, {bool dense = false}) {
+    if (_registeredPlayers.length < 2) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Checkbox(
+              value: _teamMode,
+              visualDensity: VisualDensity.compact,
+              onChanged: (v) {
+                setState(() {
+                  _teamMode = v ?? false;
+                  if (_teamMode) _ensureTeamAssign();
+                });
+              },
+            ),
+            Text(
+              t.get('team_mode'),
+              style: TextStyle(fontSize: dense ? 12 : 14),
+            ),
+            if (_teamMode) ...[
+              const SizedBox(width: 12),
+              Text(
+                t.get('team_count'),
+                style: TextStyle(fontSize: dense ? 11 : 12),
+              ),
+              const SizedBox(width: 4),
+              DropdownButton<int>(
+                value: _teamCount,
+                isDense: true,
+                items: [
+                  for (int n = 2; n <= _maxTeamCount; n++)
+                    DropdownMenuItem<int>(value: n, child: Text('$n')),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _teamCount = v;
+                    _ensureTeamAssign();
+                  });
+                },
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// チーム数を超える割り当てを畳む。
+  int get _maxTeamCount => maxTeamCount(_registeredPlayers.length);
+
+  void _ensureTeamAssign() {
+    if (_teamCount > _maxTeamCount) _teamCount = _maxTeamCount;
+    final next = normalizeAssign(
+      roster: _registeredPlayers,
+      teamCount: _teamCount,
+      assign: _teamAssign,
+    );
+    _teamAssign
+      ..clear()
+      ..addAll(next);
+  }
+
+  /// プレイヤー 1 行に出すチームの選択。チーム戦のときだけ。
+  Widget _buildTeamPicker(Player p, {bool dense = false}) {
+    return DropdownButton<int>(
+      value: (_teamAssign[p.id] ?? 0).clamp(0, _teamCount - 1),
+      isDense: true,
+      underline: const SizedBox.shrink(),
+      items: [
+        for (int n = 0; n < _teamCount; n++)
+          DropdownMenuItem<int>(
+            value: n,
+            child: Text(
+              '${n + 1}',
+              style: TextStyle(fontSize: dense ? 12 : 14),
+            ),
+          ),
+      ],
+      onChanged: (v) {
+        if (v == null) return;
+        setState(() => _teamAssign[p.id] = v);
+      },
+    );
+  }
+
+  Widget _buildPlayerEntryButton(L10n t, {bool dense = false}) {
+    final n = _registeredPlayers.length;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: dense ? 2 : 4),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: _showPlayerEntryDialog,
+          icon: Icon(Icons.person_add_alt, size: dense ? 18 : 20),
+          label: Text(
+            n == 0
+                ? t.get('player_entry_open_empty')
+                : t.get('player_entry_open', args: {'n': '$n'}),
+            style: TextStyle(fontSize: dense ? 13 : 14),
+          ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: Size(0, dense ? 38 : 48),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// プレイヤーを入れるダイアログ。
+  ///
+  /// **1 人入れても閉じない** (ユーザ決定 2026-12-03)。普通は 2〜4 人
+  /// まとめて入れるので、開き直す手間を無くす。入力欄が空に戻って
+  /// 続けて打て、下に「追加済み」が溜まる。
+  void _showPlayerEntryDialog() {
+    final t = L10n.of(context);
+    _nameController.clear();
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setDialog) {
+              _entryDialogSetState = setDialog;
+              return AlertDialog(
+                title: Text(t.get('player_entry_title')),
+                content: SizedBox(
+                  width: 340,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _nameController,
+                          focusNode: _nameFocusNode,
+                          autofocus: true,
+                          decoration: InputDecoration(
+                            labelText: t.get('player_name'),
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              onPressed: _add,
+                              icon: const Icon(Icons.add_circle),
+                              color: Colors.blueAccent,
+                            ),
+                          ),
+                          onSubmitted: (_) => _add(),
+                          maxLength: 20,
+                          buildCounter:
+                              (
+                                context, {
+                                required currentLength,
+                                required isFocused,
+                                maxLength,
+                              }) => null,
+                        ),
+                        _buildNameSuggestionCard(dense: true),
+                        if (_registeredPlayers.isNotEmpty) ...[
+                          const Divider(height: 20),
+                          Text(
+                            t.get(
+                              'player_entry_added',
+                              args: {'n': '${_registeredPlayers.length}'},
+                            ),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            children: [
+                              for (final p in List<Player>.from(
+                                _registeredPlayers,
+                              ))
+                                Chip(
+                                  label: Text(p.name),
+                                  visualDensity: VisualDensity.compact,
+                                  deleteIcon: const Icon(Icons.close, size: 16),
+                                  onDeleted: () {
+                                    _registeredPlayers.removeWhere(
+                                      (e) => e.id == p.id,
+                                    );
+                                    _savePlayers();
+                                    _refreshNameEntry();
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(t.get('player_entry_close')),
+                  ),
+                ],
+              );
+            },
+          ),
+    ).then((_) {
+      _entryDialogSetState = null;
+      _cancelIdleTimer();
+      _nameController.clear();
+      if (mounted) setState(() {});
+    });
   }
 
   Widget _buildNameSuggestionCard({bool dense = false}) {
@@ -1053,14 +1327,20 @@ class _SetupScreenState extends State<SetupScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        // **× にしない。**
+                        //
+                        // 同じダイアログに「追加済み」のチップが並び、
+                        // そちらの × は「名簿から外す」。こちらは
+                        // 「履歴そのものを消す」で意味が違うので、
+                        // 同じ記号だと誤操作を生む。
                         InkWell(
                           onTap: () => _removeHistoryEntry(entry.name),
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
                             padding: const EdgeInsets.all(4),
                             child: Icon(
-                              Icons.close,
-                              size: dense ? 12 : 14,
+                              Icons.delete_outline,
+                              size: dense ? 14 : 16,
                               color: Colors.grey.shade400,
                             ),
                           ),
@@ -1695,6 +1975,19 @@ class _SetupScreenState extends State<SetupScreen> {
       _showError(t.get('self6turn_solo_only'));
       return;
     }
+    if (_teamMode) {
+      // **空のチームで始めさせない。** メンバーが居ないチームは
+      // `members.isEmpty` になり、個人戦のチームと見分けが付かなくなる
+      // (codex 指摘 2026-12-03)。
+      if (!teamsAreValid(
+        roster: _registeredPlayers,
+        teamCount: _teamCount,
+        assign: _teamAssign,
+      )) {
+        _showError(t.get('team_needs_member'));
+        return;
+      }
+    }
 
     // 投げ順ルーレット: ON かつ 2 名以上のときのみ意味を持つ。
     // ダイアログ内でシャッフルアニメーションを回し、ユーザ確定後に
@@ -1717,18 +2010,30 @@ class _SetupScreenState extends State<SetupScreen> {
       });
     }
 
-    final playersForMatch =
-        _registeredPlayers
-            .asMap()
-            .entries
-            .map(
-              (e) => Player(
-                id: e.value.id,
-                name: e.value.name,
-                initialOrder: e.key,
-              ),
+    // **ここで Player を作り直している。** チーム戦ではここがチームの
+    // 組み立て場所になる (codex 指摘 2026-12-03: members の引き継ぎ漏れに注意)。
+    //
+    // メンバーの id には**名簿のプレイヤー id をそのまま使う**。
+    // 試合をまたいで同じ人を指せるので、個人別の成績を積める。
+    final List<Player> playersForMatch =
+        _teamMode
+            ? buildTeams(
+              roster: _registeredPlayers,
+              teamCount: _teamCount,
+              assign: _teamAssign,
+              nameFor: (n) => t.get('team_n', args: {'n': '$n'}),
             )
-            .toList();
+            : _registeredPlayers
+                .asMap()
+                .entries
+                .map(
+                  (e) => Player(
+                    id: e.value.id,
+                    name: e.value.name,
+                    initialOrder: e.key,
+                  ),
+                )
+                .toList();
     MolkkyMatch match;
     final isSelfTurnMode = _selectedModeKey == -1 || _selectedModeKey == -3;
     final turnLimit =
@@ -1853,7 +2158,10 @@ class _SetupScreenState extends State<SetupScreen> {
         }
       });
     }
-    final bool selfTurnEnabled = _registeredPlayers.length <= 1;
+    // **チーム戦とは併用しない** (ユーザ決定 2026-12-03)。
+    // 自己ターンは「1 人が連続で投げる」モードなので、チームの概念と
+    // 噛み合わない。
+    final bool selfTurnEnabled = !_teamMode && _registeredPlayers.length <= 1;
     final turnLimitOptions = [0, ...List<int>.generate(8, (i) => i + 5)];
     final timeLimitOptions = [0, ...List<int>.generate(56, (i) => i + 5)];
 
@@ -1949,27 +2257,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 20),
-                  TextField(
-                    controller: _nameController,
-                    focusNode: _nameFocusNode,
-                    decoration: InputDecoration(
-                      labelText: t.get('player_name'),
-                      suffixIcon: IconButton(
-                        onPressed: _add,
-                        icon: const Icon(Icons.add),
-                      ),
-                    ),
-                    onSubmitted: (_) => _add(),
-                    maxLength: 20,
-                    buildCounter:
-                        (
-                          context, {
-                          required currentLength,
-                          required isFocused,
-                          maxLength,
-                        }) => null,
-                  ),
-                  _buildNameSuggestionCard(),
+                  _buildPlayerEntryButton(t),
                   _buildResumeCard(),
                   Expanded(
                     child: ReorderableListView(
@@ -1991,23 +2279,38 @@ class _SetupScreenState extends State<SetupScreen> {
                             title: Text(
                               '${i + 1}. ${_registeredPlayers[i].name}',
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete),
-                              onPressed: () {
-                                setState(() {
-                                  _registeredPlayers.removeAt(i);
-                                });
-                                _savePlayers();
-                              },
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_teamMode)
+                                  _buildTeamPicker(_registeredPlayers[i]),
+                                IconButton(
+                                  icon: const Icon(Icons.delete),
+                                  onPressed: () {
+                                    setState(() {
+                                      _registeredPlayers.removeAt(i);
+                                    });
+                                    _savePlayers();
+                                  },
+                                ),
+                              ],
                             ),
                           ),
                       ],
                     ),
                   ),
-                  // プレイヤー名入力にフォーカスがある間は 3 種の Dropdown を
-                  // 一時的に非表示にして、履歴サジェストとプレイヤー一覧に
-                  // スペースを譲る。フォーカスが外れたら元に戻る。
-                  if (!_nameFocusNode.hasFocus) ...[
+                  _buildTeamModeSection(t),
+                  // **ここは常に出す。**
+                  //
+                  // 以前は名前入力にフォーカスがある間だけ隠していた
+                  // (履歴サジェストと一覧にスペースを譲るため)。だが
+                  // **ゲーム開始ボタンは出したままだった**ので、
+                  // 試合形式を見ないまま開始できてしまい誤操作が増えていた
+                  // (ユーザ報告 2026-12-03)。
+                  //
+                  // 名前の入力をダイアログに移したので、この画面で
+                  // キーボードが出ることが無くなり、隠す理由も無くなった。
+                  ...[
                     DropdownButtonFormField<int>(
                       value: _selectedModeKey,
                       items:
@@ -2192,28 +2495,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 4),
-                  TextField(
-                    controller: _nameController,
-                    focusNode: _nameFocusNode,
-                    decoration: InputDecoration(
-                      labelText: t.get('player_name'),
-                      suffixIcon: IconButton(
-                        onPressed: _add,
-                        icon: const Icon(Icons.add),
-                      ),
-                      isDense: true,
-                    ),
-                    onSubmitted: (_) => _add(),
-                    maxLength: 20,
-                    buildCounter:
-                        (
-                          context, {
-                          required currentLength,
-                          required isFocused,
-                          maxLength,
-                        }) => null,
-                  ),
-                  _buildNameSuggestionCard(dense: true),
+                  _buildPlayerEntryButton(t, dense: true),
                   _buildResumeCard(),
                   Expanded(
                     child: ReorderableListView(
@@ -2236,14 +2518,24 @@ class _SetupScreenState extends State<SetupScreen> {
                               '${i + 1}. ${_registeredPlayers[i].name}',
                               style: const TextStyle(fontSize: 13),
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete, size: 18),
-                              onPressed: () {
-                                setState(() {
-                                  _registeredPlayers.removeAt(i);
-                                });
-                                _savePlayers();
-                              },
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_teamMode)
+                                  _buildTeamPicker(
+                                    _registeredPlayers[i],
+                                    dense: true,
+                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete, size: 18),
+                                  onPressed: () {
+                                    setState(() {
+                                      _registeredPlayers.removeAt(i);
+                                    });
+                                    _savePlayers();
+                                  },
+                                ),
+                              ],
                             ),
                             dense: true,
                           ),
@@ -2261,105 +2553,106 @@ class _SetupScreenState extends State<SetupScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 名前入力にフォーカスがある間は 3 種の Dropdown を
-                  // 一時的に非表示にする。ただし横レイアウトでは右カラムの
-                  // 縦位置がズレると見た目が崩れるため、Visibility で
-                  // 空間だけ確保して見えなくする。
-                  Visibility(
-                    visible: !_nameFocusNode.hasFocus,
-                    maintainSize: true,
-                    maintainAnimation: true,
-                    maintainState: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        DropdownButtonFormField<int>(
-                          value: _selectedModeKey,
-                          items:
-                              options.entries.map((e) {
-                                final isSelfTurnMode =
-                                    e.key == -1 || e.key == -3;
-                                final enabled =
-                                    !isSelfTurnMode || selfTurnEnabled;
-                                return DropdownMenuItem<int>(
-                                  value: e.key,
-                                  enabled: enabled,
-                                  child: Text(
-                                    e.value,
-                                    style: TextStyle(
-                                      color: enabled ? null : Colors.grey,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedModeKey = v);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: t.get('game_mode'),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<int>(
-                          value: _selectedTurnLimit,
-                          items:
-                              turnLimitOptions
-                                  .map(
-                                    (v) => DropdownMenuItem<int>(
-                                      value: v,
+                  _buildTeamModeSection(t, dense: true),
+                  // **常に見える。** 縦向きと同じ理由で隠すのをやめた
+                  // (名前の入力をダイアログに移したので、この画面で
+                  // キーボードが出ない)。
+                  Builder(
+                    builder:
+                        (_) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            DropdownButtonFormField<int>(
+                              value: _selectedModeKey,
+                              items:
+                                  options.entries.map((e) {
+                                    final isSelfTurnMode =
+                                        e.key == -1 || e.key == -3;
+                                    final enabled =
+                                        !isSelfTurnMode || selfTurnEnabled;
+                                    return DropdownMenuItem<int>(
+                                      value: e.key,
+                                      enabled: enabled,
                                       child: Text(
-                                        v == 0 ? t.get('no_limit') : '$v',
-                                        style: const TextStyle(fontSize: 13),
+                                        e.value,
+                                        style: TextStyle(
+                                          color: enabled ? null : Colors.grey,
+                                          fontSize: 13,
+                                        ),
                                       ),
-                                    ),
-                                  )
-                                  .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedTurnLimit = v);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: t.get('turn_limit_setting'),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<int>(
-                          value: _selectedTimeLimitMinutes,
-                          items:
-                              timeLimitOptions
-                                  .map(
-                                    (v) => DropdownMenuItem<int>(
-                                      value: v,
-                                      child: Text(
-                                        v == 0
-                                            ? t.get('no_limit')
-                                            : t.get(
-                                              'minutes_suffix',
-                                              args: {'n': '$v'},
+                                    );
+                                  }).toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedModeKey = v);
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: t.get('game_mode'),
+                                isDense: true,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownButtonFormField<int>(
+                              value: _selectedTurnLimit,
+                              items:
+                                  turnLimitOptions
+                                      .map(
+                                        (v) => DropdownMenuItem<int>(
+                                          value: v,
+                                          child: Text(
+                                            v == 0 ? t.get('no_limit') : '$v',
+                                            style: const TextStyle(
+                                              fontSize: 13,
                                             ),
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedTimeLimitMinutes = v);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: t.get('time_limit_setting'),
-                            isDense: true,
-                          ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedTurnLimit = v);
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: t.get('turn_limit_setting'),
+                                isDense: true,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownButtonFormField<int>(
+                              value: _selectedTimeLimitMinutes,
+                              items:
+                                  timeLimitOptions
+                                      .map(
+                                        (v) => DropdownMenuItem<int>(
+                                          value: v,
+                                          child: Text(
+                                            v == 0
+                                                ? t.get('no_limit')
+                                                : t.get(
+                                                  'minutes_suffix',
+                                                  args: {'n': '$v'},
+                                                ),
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedTimeLimitMinutes = v);
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: t.get('time_limit_setting'),
+                                isDense: true,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
                   ),
                   const SizedBox(height: 8),
                   // 投げ順ルーレット (2 人以上のときのみ表示)
@@ -2493,6 +2786,35 @@ class _GameScreenState extends State<GameScreen>
   int currentTurnInSet = 1;
   bool isSetFinished = false;
   Map<String, int> turnInProgressScores = {};
+
+  /// このターンに**実際に投げた人**を集める。`チーム id → メンバー id`。
+  ///
+  /// **画面側に「投げた人」の入れ物を持たない。** turnInProgressScores は
+  /// 30 か所近くで足したり消したり clear したりしているので、同じものを
+  /// もう 1 本並べると必ずどこかで同期が漏れる (取り消しの処理が
+  /// 切り出し側と本体でズレていた前例がある)。
+  ///
+  /// 投げた人は Player 自身が `throwerSnapshot` で覚えていて、
+  /// **取り消しの作法もそちらに揃っている**。だからここでは毎回そこから作る。
+  /// 1 ターンに同じチームが 2 回投げることは無いので、
+  /// 「直近の投擲の投げ手」がそのままこのターンの投げ手になる。
+  ///
+  /// **システムが埋めた得点は入れない** (実際に投げていないので、
+  /// 個人別の成績に混ぜてはいけない)。
+  Map<String, String> _throwersFor(Map<String, int> scores) {
+    final out = <String, String>{};
+    for (final p in widget.match.players) {
+      if (!scores.containsKey(p.id)) continue;
+      if (systemCalculatedIds.contains(p.id)) continue;
+      if (!p.isTeam || p.throwerSnapshot.isEmpty) continue;
+      final idx = p.throwerSnapshot.last;
+      if (idx >= 0 && idx < p.members.length) {
+        out[p.id] = p.members[idx].id;
+      }
+    }
+    return out;
+  }
+
   Set<String> systemCalculatedIds = {};
 
   // 勝利メッセージ用フラグ
@@ -2660,6 +2982,9 @@ class _GameScreenState extends State<GameScreen>
         // missSnapshot から投擲前 miss 回数を復元 (非ミス投擲 rollback でも正しく戻る)
         if (p.missSnapshot.isNotEmpty) {
           p.consecutiveMisses = p.missSnapshot.removeLast();
+          // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+          // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+          p.undoThrowerStep();
           p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
         }
       }
@@ -2830,6 +3155,9 @@ class _GameScreenState extends State<GameScreen>
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistory': List<int>.from(p.matchScoreHistory),
                   'setFinalScores': List<int>.from(p.setFinalScores),
                 },
@@ -2876,6 +3204,11 @@ class _GameScreenState extends State<GameScreen>
         p.scoreHistory = List<int>.from(saved['scoreHistory'] as List);
         p.scoreSnapshot = List<int>.from(saved['scoreSnapshot'] as List);
         p.missSnapshot = List<int>.from(saved['missSnapshot'] as List);
+        // 投げ順も戻す (無ければ 0 = 先頭。古い控えとの互換)。
+        p.throwerIndex = (saved['throwerIndex'] as num?)?.toInt() ?? 0;
+        p.throwerSnapshot = List<int>.from(
+          (saved['throwerSnapshot'] as List?) ?? const <int>[],
+        );
         p.matchScoreHistory = List<int>.from(
           saved['matchScoreHistory'] as List,
         );
@@ -3069,6 +3402,7 @@ class _GameScreenState extends State<GameScreen>
             TurnRecord(
               currentTurnInSet,
               Map.from(turnInProgressScores),
+              throwerIds: _throwersFor(turnInProgressScores),
               systemCalculated: Set.from(systemCalculatedIds),
             ),
           );
@@ -3090,6 +3424,7 @@ class _GameScreenState extends State<GameScreen>
               TurnRecord(
                 currentTurnInSet,
                 Map.from(turnInProgressScores),
+                throwerIds: _throwersFor(turnInProgressScores),
                 systemCalculated: Set.from(systemCalculatedIds),
                 scoreAnnotations: Map.from(_turnAnnotations),
               ),
@@ -3192,6 +3527,7 @@ class _GameScreenState extends State<GameScreen>
           TurnRecord(
             currentTurnInSet,
             Map.from(turnInProgressScores),
+            throwerIds: _throwersFor(turnInProgressScores),
             scoreAnnotations: Map.from(_turnAnnotations),
           ),
         );
@@ -3251,6 +3587,7 @@ class _GameScreenState extends State<GameScreen>
           TurnRecord(
             currentTurnInSet,
             Map.from(turnInProgressScores),
+            throwerIds: _throwersFor(turnInProgressScores),
             systemCalculated: Set.from(systemCalculatedIds),
             scoreAnnotations: Map.from(_turnAnnotations),
           ),
@@ -3298,6 +3635,7 @@ class _GameScreenState extends State<GameScreen>
             TurnRecord(
               currentTurnInSet,
               Map.from(turnInProgressScores),
+              throwerIds: _throwersFor(turnInProgressScores),
               systemCalculated: Set.from(systemCalculatedIds),
               scoreAnnotations: Map.from(_turnAnnotations),
             ),
@@ -3576,7 +3914,23 @@ class _GameScreenState extends State<GameScreen>
                           child: ListTile(
                             dense: true,
                             leading: const Icon(Icons.drag_handle, size: 20),
-                            title: Text(reorderList[i].name),
+                            title: Text(reorderList[i].displayName),
+                            trailing:
+                                reorderList[i].isTeam
+                                    ? IconButton(
+                                      icon: const Icon(
+                                        Icons.swap_vert,
+                                        size: 20,
+                                      ),
+                                      tooltip: t.get('team_order_edit'),
+                                      onPressed: () async {
+                                        await _showTeamMemberOrderDialog(
+                                          reorderList[i],
+                                        );
+                                        setDialogState(() {});
+                                      },
+                                    )
+                                    : null,
                           ),
                         ),
                     ],
@@ -3971,6 +4325,9 @@ class _GameScreenState extends State<GameScreen>
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistoryLen': p.matchScoreHistory.length,
                   'setFinalScoresLen': p.setFinalScores.length,
                 },
@@ -4001,6 +4358,9 @@ class _GameScreenState extends State<GameScreen>
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistoryLen': p.matchScoreHistory.length,
                   // 試合終了処理の finalize で +1 されているため、-1 補正
                   'setFinalScoresLen':
@@ -4048,6 +4408,11 @@ class _GameScreenState extends State<GameScreen>
       final missSnapRaw = ps['missSnapshot'];
       p.missSnapshot =
           missSnapRaw is List ? List<int>.from(missSnapRaw) : <int>[];
+      // 投げ順も戻す (無ければ先頭。チーム戦より前の控えとの互換)。
+      p.throwerIndex = (ps['throwerIndex'] as num?)?.toInt() ?? 0;
+      final thrSnapRaw = ps['throwerSnapshot'];
+      p.throwerSnapshot =
+          thrSnapRaw is List ? List<int>.from(thrSnapRaw) : <int>[];
       while (p.matchScoreHistory.length > (ps['matchScoreHistoryLen'] as int))
         p.matchScoreHistory.removeLast();
       while (p.setFinalScores.length > (ps['setFinalScoresLen'] as int))
@@ -4087,6 +4452,9 @@ class _GameScreenState extends State<GameScreen>
           // 戻し方は通常の Undo (_undo) と同じにする。
           if (p.missSnapshot.isNotEmpty) {
             p.consecutiveMisses = p.missSnapshot.removeLast();
+            // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+            // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+            p.undoThrowerStep();
             p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
           }
         }
@@ -4239,6 +4607,9 @@ class _GameScreenState extends State<GameScreen>
         //      失格が発火しないバグがあった)
         if (p.missSnapshot.isNotEmpty) {
           p.consecutiveMisses = p.missSnapshot.removeLast();
+          // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+          // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+          p.undoThrowerStep();
           p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
         }
       }
@@ -4596,6 +4967,7 @@ class _GameScreenState extends State<GameScreen>
           TurnRecord(
             currentTurnInSet,
             Map.from(turnInProgressScores),
+            throwerIds: _throwersFor(turnInProgressScores),
             systemCalculated: Set.from(systemCalculatedIds),
           ),
         );
@@ -4728,7 +5100,27 @@ class _GameScreenState extends State<GameScreen>
                                   Icons.drag_handle,
                                   size: 20,
                                 ),
-                                title: Text(reorderList[i].name),
+                                title: Text(reorderList[i].displayName),
+                                // **チーム内の投げ順もここで変えられる**
+                                // (ユーザ要望 2026-12-03)。別のダイアログに
+                                // するのは、ここが既に並べ替えリストで、
+                                // 中に入れ子にすると掴み分けができないため。
+                                trailing:
+                                    reorderList[i].isTeam
+                                        ? IconButton(
+                                          icon: const Icon(
+                                            Icons.swap_vert,
+                                            size: 20,
+                                          ),
+                                          tooltip: t.get('team_order_edit'),
+                                          onPressed: () async {
+                                            await _showTeamMemberOrderDialog(
+                                              reorderList[i],
+                                            );
+                                            setDialogState(() {});
+                                          },
+                                        )
+                                        : null,
                               ),
                             ),
                         ],
@@ -5052,7 +5444,27 @@ class _GameScreenState extends State<GameScreen>
                                   Icons.drag_handle,
                                   size: 20,
                                 ),
-                                title: Text(reorderList[i].name),
+                                title: Text(reorderList[i].displayName),
+                                // **チーム内の投げ順もここで変えられる**
+                                // (ユーザ要望 2026-12-03)。別のダイアログに
+                                // するのは、ここが既に並べ替えリストで、
+                                // 中に入れ子にすると掴み分けができないため。
+                                trailing:
+                                    reorderList[i].isTeam
+                                        ? IconButton(
+                                          icon: const Icon(
+                                            Icons.swap_vert,
+                                            size: 20,
+                                          ),
+                                          tooltip: t.get('team_order_edit'),
+                                          onPressed: () async {
+                                            await _showTeamMemberOrderDialog(
+                                              reorderList[i],
+                                            );
+                                            setDialogState(() {});
+                                          },
+                                        )
+                                        : null,
                               ),
                             ),
                         ],
@@ -5993,6 +6405,68 @@ class _GameScreenState extends State<GameScreen>
     ); // PopScope
   }
 
+  /// チーム内の投げ順を変えるダイアログ。
+  ///
+  /// 投げ順変更のダイアログから開く (ユーザ要望 2026-12-03)。
+  /// **セットが変わると投げ順は先頭に戻る**ので、ここで並べた順が
+  /// そのまま次のセットで投げる順になる。
+  Future<void> _showTeamMemberOrderDialog(Player team) async {
+    final t = L10n.of(context);
+    final work = List<TeamMember>.from(team.members);
+    await showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder:
+                (ctx, setInner) => AlertDialog(
+                  title: Text(t.get('team_order_edit')),
+                  content: SizedBox(
+                    width: 300,
+                    height: 240,
+                    child: ReorderableListView(
+                      buildDefaultDragHandles: false,
+                      onReorder: (o, n) {
+                        setInner(() {
+                          if (o < n) n -= 1;
+                          work.insert(n, work.removeAt(o));
+                        });
+                      },
+                      children: [
+                        for (int i = 0; i < work.length; i++)
+                          ReorderableDragStartListener(
+                            key: Key(work[i].id),
+                            index: i,
+                            child: ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.drag_handle, size: 20),
+                              title: Text('${i + 1}. ${work[i].name}'),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(t.get('cancel')),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          team.members = work;
+                          // 並べ替えたので先頭から投げ直す。
+                          team.throwerIndex = 0;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('OK'),
+                    ),
+                  ],
+                ),
+          ),
+    );
+  }
+
   Widget _buildPlayerInfoCard(
     L10n t,
     Player currentPlayer,
@@ -6009,6 +6483,12 @@ class _GameScreenState extends State<GameScreen>
             ? t.get('last_turn')
             : t.get('turn_n', args: {'n': '$currentTurnInSet'});
     final turnColor = _isLastLimitedTurn ? Colors.orange : nameColor;
+    // **チーム戦では「いま投げる人」を大きく出す。**
+    // 「たけうち (ターン1)」のように、次に投げる人の名前だけを見せる
+    // (ユーザ要望 2026-12-03)。チームの顔ぶれはその下に小さく並べ、
+    // **投げる人だけ色を付ける**。
+    final thrower = currentPlayer.currentThrower;
+    final headName = thrower?.name ?? currentPlayer.name;
     final nameWidget = RichText(
       text: TextSpan(
         style: TextStyle(
@@ -6017,12 +6497,36 @@ class _GameScreenState extends State<GameScreen>
           color: nameColor,
         ),
         children: [
-          TextSpan(text: '${currentPlayer.name} '),
+          TextSpan(text: '$headName '),
           TextSpan(text: '($turnLabel)', style: TextStyle(color: turnColor)),
           TextSpan(text: missIcons, style: const TextStyle(color: Colors.red)),
         ],
       ),
     );
+    final Widget? teamRosterWidget =
+        currentPlayer.isTeam
+            ? RichText(
+              textAlign: TextAlign.center,
+              text: TextSpan(
+                style: const TextStyle(fontSize: 13, color: Colors.black38),
+                children: [
+                  for (int i = 0; i < currentPlayer.members.length; i++) ...[
+                    if (i > 0) const TextSpan(text: ' / '),
+                    TextSpan(
+                      text: currentPlayer.members[i].name,
+                      style:
+                          currentPlayer.members[i].id == thrower?.id
+                              ? TextStyle(
+                                color: nameColor,
+                                fontWeight: FontWeight.bold,
+                              )
+                              : null,
+                    ),
+                  ],
+                ],
+              ),
+            )
+            : null;
     return Container(
       width: double.infinity,
       padding: padding,
@@ -6058,6 +6562,11 @@ class _GameScreenState extends State<GameScreen>
             )
           else
             nameWidget,
+          if (teamRosterWidget != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2.0),
+              child: teamRosterWidget,
+            ),
           if (reachMsg != null)
             Padding(
               padding: const EdgeInsets.only(top: 4.0),
@@ -6194,7 +6703,8 @@ class _GameScreenState extends State<GameScreen>
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
-                        p.name,
+                        // チーム戦ではメンバーを / でつないだ名前。
+                        p.displayName,
                         style: TextStyle(
                           fontSize: headerNameSize,
                           color: colNameColor,
@@ -6993,7 +7503,7 @@ class HistoryPage extends StatelessWidget {
           ...displayOrder.map(
             (p) => DataColumn(
               label: Text(
-                p.name,
+                p.displayName,
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),

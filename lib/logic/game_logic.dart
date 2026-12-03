@@ -23,9 +23,8 @@ class GameLogic {
   }) {
     if (player.isDisqualified) return;
 
-    // アンドゥ用に投擲前スコア / 投擲前ミス回数を保存
-    player.scoreSnapshot.add(player.currentScore);
-    player.missSnapshot.add(player.consecutiveMisses);
+    // アンドゥ用の控え (得点 / ミス回数 / 投擲者) をまとめて積む。
+    player.beginThrow();
 
     int points = 0;
     if (hillu37) {
@@ -35,7 +34,7 @@ class GameLogic {
       if (player.consecutiveMisses >= match.maxMisses) {
         player.isDisqualified = true;
       }
-      player.scoreHistory.add(points);
+      player.endThrow(points);
       return;
     }
     if (knockedDownSkitels.isEmpty) {
@@ -67,7 +66,7 @@ class GameLogic {
       }
     }
 
-    player.scoreHistory.add(points);
+    player.endThrow(points);
   }
 
   static bool checkSetWinner(Player player, MolkkyMatch match) {
@@ -88,9 +87,8 @@ class GameLogic {
   ) {
     if (player.isDisqualified) return;
 
-    // アンドゥ用に投擲前スコア / 投擲前ミス回数を保存
-    player.scoreSnapshot.add(player.currentScore);
-    player.missSnapshot.add(player.consecutiveMisses);
+    // アンドゥ用の控え (得点 / ミス回数 / 投擲者) をまとめて積む。
+    player.beginThrow();
 
     final int target = 100 - set1Score;
     final int burstReset = 75 - set1Score;
@@ -119,7 +117,7 @@ class GameLogic {
       }
     }
 
-    player.scoreHistory.add(points);
+    player.endThrow(points);
   }
 
   static ScoreDecision decideSetByCurrentScores(List<Player> players) {
