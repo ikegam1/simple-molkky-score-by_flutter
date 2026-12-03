@@ -164,9 +164,12 @@ void main() {
     });
 
     test('所属チームの名前が付く', () {
+      // **チーム名が入る** (メンバーを / でつないだものではない)。
+      // 開始前のダイアログで付けた名前がここに出る
+      // (ユーザ要望 2026-12-03)。
       final t = team('t1', ['A', 'B']);
       final stats = buildPlayerStats(players: [t], sets: const []);
-      expect(stats.first.teamName, 'A/B');
+      expect(stats.first.teamName, 't1');
     });
   });
 }

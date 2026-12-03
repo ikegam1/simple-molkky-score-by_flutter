@@ -55,8 +55,20 @@ class Player {
 
   bool get isTeam => _m.isNotEmpty;
 
-  /// 画面に出す名前。チームなら `たけうち/たけし/マスラオ`。
-  String get displayName => isTeam ? _m.map((e) => e.name).join('/') : name;
+  /// 画面に出す名前。
+  ///
+  /// チームは**付けた名前** (既定は「チーム1」)。開始前のダイアログで
+  /// 変えられる (ユーザ要望 2026-12-03)。
+  String get displayName => name;
+
+  /// メンバーを `/` でつないだ名前。`たけうち/たけし/マスラオ`。
+  ///
+  /// **投げる人を示すところと、得点の短縮表示はこちらを使う。**
+  /// チーム名に替えると、
+  /// - スコア表のヘッダ: 誰が投げるか分からなくなる
+  /// - 短縮表示: 既定名のままだと全チーム「チ」になり「チ9 - チ6」に戻る
+  ///   (ユーザ指摘 2026-12-03)
+  String get membersLabel => isTeam ? _m.map((e) => e.name).join('/') : name;
 
   /// 次に投げる人。個人戦なら null。
   TeamMember? get currentThrower =>

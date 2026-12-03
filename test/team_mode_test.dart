@@ -26,8 +26,16 @@ MolkkyMatch matchOf(List<Player> ps) =>
 
 void main() {
   group('チームの見え方', () {
-    test('**表示名はメンバーを / でつなぐ**', () {
-      expect(team('t1', ['たけうち', 'たけし', 'マスラオ']).displayName, 'たけうち/たけし/マスラオ');
+    test('**メンバーの名前は / でつないで出せる**', () {
+      // 投げる人を示すところと、得点の短縮表示で使う。
+      expect(team('t1', ['たけうち', 'たけし', 'マスラオ']).membersLabel, 'たけうち/たけし/マスラオ');
+    });
+
+    test('**表示名は付けたチーム名**', () {
+      // 開始前のダイアログで変えられる (ユーザ要望 2026-12-03)。
+      // 既定は「チーム1」。
+      final t = team('t1', ['たけうち', 'たけし']);
+      expect(t.displayName, 't1');
     });
 
     test('個人戦はこれまでどおり名前がそのまま出る', () {
@@ -184,7 +192,7 @@ void main() {
       final m = matchOf([t]);
       GameLogic.processThrow(t, [3], m);
       final back = Player.fromJson(t.toJson());
-      expect(back.displayName, 'たけし/マスラオ');
+      expect(back.membersLabel, 'たけし/マスラオ');
       expect(
         back.members.map((e) => e.id).toList(),
         t.members.map((e) => e.id).toList(),
@@ -243,7 +251,7 @@ void main() {
       t.members = [t.members[2], t.members[0], t.members[1]];
       t.throwerIndex = 0;
 
-      expect(t.displayName, 'C/A/B');
+      expect(t.membersLabel, 'C/A/B');
       expect(t.currentThrower!.name, 'C');
     });
 

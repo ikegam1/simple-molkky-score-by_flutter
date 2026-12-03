@@ -76,8 +76,19 @@ void main() {
     await enableRoulette(tester);
 
     await tester.tap(find.text('ゲーム開始'));
+    await tester.pumpAndSettle();
+
+    // チーム名の画面 (ユーザ要望 2026-12-03)。そのまま開始する。
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('ゲーム開始'),
+      ),
+    );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    // ダイアログが閉じるのを待つ。ルーレットは回り続けるので
+    // pumpAndSettle は使えない (自動で次の画面に行ってしまう)。
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('投げ順ルーレット'), findsWidgets, reason: 'ルーレットが出ていない');
     // 回している途中でも、並んでいるのはチーム。
