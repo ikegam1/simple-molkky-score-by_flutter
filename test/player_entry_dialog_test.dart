@@ -149,6 +149,115 @@ void main() {
     );
   });
 
+  /// ダイアログの中に出ている候補の数。
+  ///
+  /// **チップで数えない。** 追加済みのチップにも同じ名前が出るので、
+  /// 名前で探すと候補が消えても見つかってしまう。候補の行にだけある
+  /// 履歴アイコンで数える (AppBar にも同じアイコンがあるので、
+  /// ダイアログの中に限定する)。
+  int suggestionCount(WidgetTester tester) =>
+      find
+          .descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byIcon(Icons.history),
+          )
+          .evaluate()
+          .length;
+
+  /// 2 人入れて 1 人外す。外した方が候補に出てくる。
+  Future<void> setupWithHistory(WidgetTester tester) async {
+    await pumpSetup(tester);
+    await tester.tap(find.byIcon(Icons.person_add_alt));
+    await tester.pumpAndSettle();
+    for (final n in ['ダイスケ', 'マスラオ']) {
+      await tester.enterText(find.byType(TextField), n);
+      await tester.tap(find.byIcon(Icons.add_circle));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(
+      find
+          .descendant(
+            of: find.widgetWithText(Chip, 'ダイスケ'),
+            matching: find.byIcon(Icons.close),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('**候補の外をタップすると引っ込む**', (tester) async {
+    // ユーザ報告 2026-12-03:「ずっと表示されてると邪魔に感じる」
+    await setupWithHistory(tester);
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0), reason: '前提: 候補が出ている');
+
+    // 「追加済み」の見出し (候補の外) をタップする。
+    await tester.tap(find.textContaining('追加済み'));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0, reason: '外をタップしても消えない');
+  });
+
+  testWidgets('**引っ込めたら 3 秒たっても戻らない**', (tester) async {
+    // ユーザ指示 2026-12-03:「①のパターンは意図的に消しているので、
+    // 3秒経っても出ないほうがいい」
+    await setupWithHistory(tester);
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('追加済み'));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0);
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0, reason: '消したのに勝手に出てきた');
+  });
+
+  testWidgets('**引っ込めたあと入力欄を触り直しても戻らない**', (tester) async {
+    // 消したあとに入力欄を触っても出てこない、という振る舞いを固定する。
+    //
+    // **いまの実装では、引っ込めた時点でタイマーを止めているので、
+    // これは二重の歯止めの方で守られている。** タイマーを回し直す経路が
+    // あとから増えたときに、ここで気付けるようにしておく。
+    await setupWithHistory(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0), reason: '前提: 出ている');
+
+    await tester.tap(find.textContaining('追加済み'));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0);
+
+    // 入力欄を触り直す (フォーカスが入り直してタイマーが回る)。
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0, reason: '消したのに勝手に出てきた');
+  });
+
+  testWidgets('引っ込めたあと打ち直せばまた出る', (tester) async {
+    await setupWithHistory(tester);
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('追加済み'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'ダイ');
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0));
+  });
+
+  testWidgets('**履歴から選んだあとも 3 秒で出し直す**', (tester) async {
+    // ユーザ報告 2026-12-03:「選択した後、しばらく待っても出なくなる」
+    // 追加したときにタイマーを止めていたのが原因。
+    await setupWithHistory(tester);
+    expect(suggestionCount(tester), 0, reason: '前提: いまは出ていない');
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0), reason: '3 秒待っても出ない');
+  });
+
   group('隠す条件が復活していないか (実装を読む)', () {
     String src() => File('lib/main.dart').readAsStringSync();
 
