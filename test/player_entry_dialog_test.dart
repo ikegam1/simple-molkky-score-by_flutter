@@ -258,6 +258,55 @@ void main() {
     expect(suggestionCount(tester), greaterThan(0), reason: '3 秒待っても出ない');
   });
 
+  testWidgets('**タイトルのあたりをタップしても引っ込む**', (tester) async {
+    // ユーザ報告 2026-12-03:「領域外の意味がズレてました」。
+    // タイトルや「閉じる」の横の余白も「外」。content の中だけ
+    // 見ていると、そこが拾えない。
+    await setupWithHistory(tester);
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0), reason: '前提: 候補が出ている');
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('プレイヤーを追加'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), 0, reason: 'タイトルを押しても消えない');
+  });
+
+  testWidgets('**「閉じる」の横の余白をタップしても引っ込む**', (tester) async {
+    await setupWithHistory(tester);
+    await tester.enterText(find.byType(TextField), 'ダ');
+    await tester.pumpAndSettle();
+    expect(suggestionCount(tester), greaterThan(0), reason: '前提: 候補が出ている');
+
+    // ボタンの外、かつダイアログの中を狙う。
+    //
+    // **AlertDialog の矩形は使えない。** 画面いっぱいに広がっていて、
+    // その左端を取るとバリア (= ダイアログの外) になってしまう。
+    // 中身の左端として入力欄を使う。
+    final field = tester.getRect(find.byType(TextField));
+    final close = tester.getRect(find.widgetWithText(TextButton, '閉じる'));
+    await tester.tapAt(Offset(field.left + 4, close.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget, reason: 'ダイアログが閉じた');
+    expect(suggestionCount(tester), 0, reason: '余白を押しても消えない');
+  });
+
+  testWidgets('**ダイアログの外を押したときは今までどおり閉じる**', (tester) async {
+    // 引っ込める仕掛けが、バリアのタップを奪っていないこと。
+    // ダイアログの外まで拾うようにすると、ここが壊れる。
+    await setupWithHistory(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing, reason: 'バリアのタップを奪っている');
+  });
+
   group('隠す条件が復活していないか (実装を読む)', () {
     String src() => File('lib/main.dart').readAsStringSync();
 
