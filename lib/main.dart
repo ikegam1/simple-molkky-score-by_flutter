@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.7+172';
+const String _kAppVersion = '1.17.9+174';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.7';
+const String _kDisplayVersion = 'v1.17.9';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -4597,6 +4597,14 @@ class _GameScreenState extends State<GameScreen>
       _lastTapTime = null;
       _lastTapPlayerId = null;
     });
+    // **止まった時計を回し直す。** セットが終わったところで止めている
+    // ので、戻しただけだと経過時間が固まったままになる (codex 指摘
+    // 2026-12-03)。
+    _resetElapsedTimer();
+    // **戻した状態で保存し直す。** `_saveInterimResult` は戦績
+    // (Firestore) しか見ない。ここで控えておかないと、戻した直後に
+    // アプリを閉じたとき、**取り消したはずの投擲が復活する**。
+    _persistMatchSnapshot();
   }
 
   void _showPinTipsDialog(BuildContext context) {
@@ -5266,6 +5274,28 @@ class _GameScreenState extends State<GameScreen>
                   ],
                 ),
                 actions: [
+                  // **押し間違えても戻れるように** (ユーザ要望 2026-12-03)。
+                  // ここを逃すと、次のセットに入るまで取り消せなかった。
+                  // 戻し方は「前のセットに戻る」と同じ
+                  // (`_saveSetSnapshot` をこのダイアログの直前で
+                  // 取っているので、そのまま巻き戻せる)。
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: Colors.red),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _undoToPreviousSet();
+                      // **戦績も巻き戻す。** 更新しないと、取り消した
+                      // セットや勝数が残ったまま中断されうる。
+                      _saveInterimResult();
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(Icons.undo, size: 16),
+                        Text(' ${t.get('undo')}'),
+                      ],
+                    ),
+                  ),
                   TextButton(
                     onPressed: _goToHistory,
                     child: Text(t.get('match_history')),
@@ -5610,6 +5640,28 @@ class _GameScreenState extends State<GameScreen>
                   ],
                 ),
                 actions: [
+                  // **押し間違えても戻れるように** (ユーザ要望 2026-12-03)。
+                  // ここを逃すと、次のセットに入るまで取り消せなかった。
+                  // 戻し方は「前のセットに戻る」と同じ
+                  // (`_saveSetSnapshot` をこのダイアログの直前で
+                  // 取っているので、そのまま巻き戻せる)。
+                  TextButton(
+                    style: TextButton.styleFrom(foregroundColor: Colors.red),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _undoToPreviousSet();
+                      // **戦績も巻き戻す。** 更新しないと、取り消した
+                      // セットや勝数が残ったまま中断されうる。
+                      _saveInterimResult();
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(Icons.undo, size: 16),
+                        Text(' ${t.get('undo')}'),
+                      ],
+                    ),
+                  ),
                   TextButton(
                     onPressed: _goToHistory,
                     child: Text(t.get('match_history')),
