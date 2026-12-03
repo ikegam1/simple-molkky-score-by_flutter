@@ -288,6 +288,11 @@ class L10n {
       'no_history': 'No match history yet.',
       'error': 'Error: {msg}',
       'max_players_reached': 'Max 8 players allowed',
+      'player_entry_open': 'Add / edit players ({n})',
+      'player_entry_open_empty': 'Add players',
+      'player_entry_title': 'Add players',
+      'player_entry_added': 'Added ({n})',
+      'player_entry_close': 'Close',
       'duplicate_name': 'Name already exists',
       'name_too_long': 'Max 20 characters',
       'reorder_hint': 'Adjust throw order for next set',
@@ -407,6 +412,11 @@ class L10n {
       'no_history': 'まだ戦績がありません',
       'error': 'エラー: {msg}',
       'max_players_reached': '最大8人まで登録可能です',
+      'player_entry_open': 'プレイヤーを追加・編集 ({n}人)',
+      'player_entry_open_empty': 'プレイヤーを追加',
+      'player_entry_title': 'プレイヤーを追加',
+      'player_entry_added': '追加済み ({n}人)',
+      'player_entry_close': '閉じる',
       'duplicate_name': 'その名前は既に登録されています',
       'name_too_long': '名前は20文字以内で入力してください',
       'reorder_hint': '次セットの投げ順を調整できます',
@@ -898,18 +908,18 @@ class _SetupScreenState extends State<SetupScreen> {
       alias: alias.isEmpty ? null : alias,
     );
     if (!mounted) return;
-    setState(() {
-      _nameHistory = updated;
-    });
+    _nameHistory = updated;
+    // 開いているダイアログも描き直す (履歴はそちらに出ている)。
+    _refreshNameEntry();
     await _saveNameHistory();
   }
 
   Future<void> _removeHistoryEntry(String name) async {
     final updated = removePlayerNameHistoryEntry(_nameHistory, name);
     if (!mounted) return;
-    setState(() {
-      _nameHistory = updated;
-    });
+    _nameHistory = updated;
+    // 開いているダイアログも描き直す (履歴はそちらに出ている)。
+    _refreshNameEntry();
     await _saveNameHistory();
   }
 
@@ -972,7 +982,7 @@ class _SetupScreenState extends State<SetupScreen> {
     // フォーカス状態に応じて Dropdown 群の表示/非表示や
     // 3 秒サジェスト表示を反映するため、常に再ビルドをかける。
     if (mounted) {
-      setState(() {});
+      _refreshNameEntry();
     }
   }
 
@@ -982,7 +992,8 @@ class _SetupScreenState extends State<SetupScreen> {
       if (!mounted) return;
       if (!_nameFocusNode.hasFocus) return;
       if (_nameController.text.isNotEmpty) return;
-      setState(() => _forceShowAllSuggestions = true);
+      _forceShowAllSuggestions = true;
+      _refreshNameEntry();
     });
   }
 
@@ -1007,6 +1018,153 @@ class _SetupScreenState extends State<SetupScreen> {
     // 直接名前で追加。_nameController.text 経由にすると
     // 直後の再ビルド／フォーカス変化と race して空文字を読むケースがある。
     _addNamed(name);
+  }
+
+  /// 開いている入力ダイアログを描き直すための口。
+  ///
+  /// **ダイアログは別ルートなので、親の setState では更新されない。**
+  /// サジェストの絞り込み・3 秒後の全件表示・追加/削除はすべて親の state
+  /// で動いているので、ここを経由して両方を描き直す。
+  StateSetter? _entryDialogSetState;
+
+  /// 名前入力まわりの再描画。開いているダイアログも一緒に描き直す。
+  void _refreshNameEntry() {
+    if (!mounted) return;
+    setState(() {});
+    _entryDialogSetState?.call(() {});
+  }
+
+  /// プレイヤー入力ダイアログを開くボタン。
+  ///
+  /// **入力欄をこの画面から追い出すのが目的。** 以前はここに TextField が
+  /// あり、フォーカス中だけ試合形式の選択を隠していた。ところがゲーム開始
+  /// ボタンは出たままだったので、**試合形式を見ないまま開始できてしまう**
+  /// (ユーザ報告 2026-12-03)。
+  Widget _buildPlayerEntryButton(L10n t, {bool dense = false}) {
+    final n = _registeredPlayers.length;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: dense ? 2 : 4),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          onPressed: _showPlayerEntryDialog,
+          icon: Icon(Icons.person_add_alt, size: dense ? 18 : 20),
+          label: Text(
+            n == 0
+                ? t.get('player_entry_open_empty')
+                : t.get('player_entry_open', args: {'n': '$n'}),
+            style: TextStyle(fontSize: dense ? 13 : 14),
+          ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: Size(0, dense ? 38 : 48),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// プレイヤーを入れるダイアログ。
+  ///
+  /// **1 人入れても閉じない** (ユーザ決定 2026-12-03)。普通は 2〜4 人
+  /// まとめて入れるので、開き直す手間を無くす。入力欄が空に戻って
+  /// 続けて打て、下に「追加済み」が溜まる。
+  void _showPlayerEntryDialog() {
+    final t = L10n.of(context);
+    _nameController.clear();
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder: (ctx, setDialog) {
+              _entryDialogSetState = setDialog;
+              return AlertDialog(
+                title: Text(t.get('player_entry_title')),
+                content: SizedBox(
+                  width: 340,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _nameController,
+                          focusNode: _nameFocusNode,
+                          autofocus: true,
+                          decoration: InputDecoration(
+                            labelText: t.get('player_name'),
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                            suffixIcon: IconButton(
+                              onPressed: _add,
+                              icon: const Icon(Icons.add_circle),
+                              color: Colors.blueAccent,
+                            ),
+                          ),
+                          onSubmitted: (_) => _add(),
+                          maxLength: 20,
+                          buildCounter:
+                              (
+                                context, {
+                                required currentLength,
+                                required isFocused,
+                                maxLength,
+                              }) => null,
+                        ),
+                        _buildNameSuggestionCard(dense: true),
+                        if (_registeredPlayers.isNotEmpty) ...[
+                          const Divider(height: 20),
+                          Text(
+                            t.get(
+                              'player_entry_added',
+                              args: {'n': '${_registeredPlayers.length}'},
+                            ),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 2,
+                            children: [
+                              for (final p in List<Player>.from(
+                                _registeredPlayers,
+                              ))
+                                Chip(
+                                  label: Text(p.name),
+                                  visualDensity: VisualDensity.compact,
+                                  deleteIcon: const Icon(Icons.close, size: 16),
+                                  onDeleted: () {
+                                    _registeredPlayers.removeWhere(
+                                      (e) => e.id == p.id,
+                                    );
+                                    _savePlayers();
+                                    _refreshNameEntry();
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(t.get('player_entry_close')),
+                  ),
+                ],
+              );
+            },
+          ),
+    ).then((_) {
+      _entryDialogSetState = null;
+      _cancelIdleTimer();
+      _nameController.clear();
+      if (mounted) setState(() {});
+    });
   }
 
   Widget _buildNameSuggestionCard({bool dense = false}) {
@@ -1053,14 +1211,20 @@ class _SetupScreenState extends State<SetupScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        // **× にしない。**
+                        //
+                        // 同じダイアログに「追加済み」のチップが並び、
+                        // そちらの × は「名簿から外す」。こちらは
+                        // 「履歴そのものを消す」で意味が違うので、
+                        // 同じ記号だと誤操作を生む。
                         InkWell(
                           onTap: () => _removeHistoryEntry(entry.name),
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
                             padding: const EdgeInsets.all(4),
                             child: Icon(
-                              Icons.close,
-                              size: dense ? 12 : 14,
+                              Icons.delete_outline,
+                              size: dense ? 14 : 16,
                               color: Colors.grey.shade400,
                             ),
                           ),
@@ -1949,27 +2113,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                   ),
                   const SizedBox(height: 20),
-                  TextField(
-                    controller: _nameController,
-                    focusNode: _nameFocusNode,
-                    decoration: InputDecoration(
-                      labelText: t.get('player_name'),
-                      suffixIcon: IconButton(
-                        onPressed: _add,
-                        icon: const Icon(Icons.add),
-                      ),
-                    ),
-                    onSubmitted: (_) => _add(),
-                    maxLength: 20,
-                    buildCounter:
-                        (
-                          context, {
-                          required currentLength,
-                          required isFocused,
-                          maxLength,
-                        }) => null,
-                  ),
-                  _buildNameSuggestionCard(),
+                  _buildPlayerEntryButton(t),
                   _buildResumeCard(),
                   Expanded(
                     child: ReorderableListView(
@@ -2004,10 +2148,17 @@ class _SetupScreenState extends State<SetupScreen> {
                       ],
                     ),
                   ),
-                  // プレイヤー名入力にフォーカスがある間は 3 種の Dropdown を
-                  // 一時的に非表示にして、履歴サジェストとプレイヤー一覧に
-                  // スペースを譲る。フォーカスが外れたら元に戻る。
-                  if (!_nameFocusNode.hasFocus) ...[
+                  // **ここは常に出す。**
+                  //
+                  // 以前は名前入力にフォーカスがある間だけ隠していた
+                  // (履歴サジェストと一覧にスペースを譲るため)。だが
+                  // **ゲーム開始ボタンは出したままだった**ので、
+                  // 試合形式を見ないまま開始できてしまい誤操作が増えていた
+                  // (ユーザ報告 2026-12-03)。
+                  //
+                  // 名前の入力をダイアログに移したので、この画面で
+                  // キーボードが出ることが無くなり、隠す理由も無くなった。
+                  ...[
                     DropdownButtonFormField<int>(
                       value: _selectedModeKey,
                       items:
@@ -2192,28 +2343,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 4),
-                  TextField(
-                    controller: _nameController,
-                    focusNode: _nameFocusNode,
-                    decoration: InputDecoration(
-                      labelText: t.get('player_name'),
-                      suffixIcon: IconButton(
-                        onPressed: _add,
-                        icon: const Icon(Icons.add),
-                      ),
-                      isDense: true,
-                    ),
-                    onSubmitted: (_) => _add(),
-                    maxLength: 20,
-                    buildCounter:
-                        (
-                          context, {
-                          required currentLength,
-                          required isFocused,
-                          maxLength,
-                        }) => null,
-                  ),
-                  _buildNameSuggestionCard(dense: true),
+                  _buildPlayerEntryButton(t, dense: true),
                   _buildResumeCard(),
                   Expanded(
                     child: ReorderableListView(
@@ -2261,105 +2391,105 @@ class _SetupScreenState extends State<SetupScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 名前入力にフォーカスがある間は 3 種の Dropdown を
-                  // 一時的に非表示にする。ただし横レイアウトでは右カラムの
-                  // 縦位置がズレると見た目が崩れるため、Visibility で
-                  // 空間だけ確保して見えなくする。
-                  Visibility(
-                    visible: !_nameFocusNode.hasFocus,
-                    maintainSize: true,
-                    maintainAnimation: true,
-                    maintainState: true,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        DropdownButtonFormField<int>(
-                          value: _selectedModeKey,
-                          items:
-                              options.entries.map((e) {
-                                final isSelfTurnMode =
-                                    e.key == -1 || e.key == -3;
-                                final enabled =
-                                    !isSelfTurnMode || selfTurnEnabled;
-                                return DropdownMenuItem<int>(
-                                  value: e.key,
-                                  enabled: enabled,
-                                  child: Text(
-                                    e.value,
-                                    style: TextStyle(
-                                      color: enabled ? null : Colors.grey,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedModeKey = v);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: t.get('game_mode'),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<int>(
-                          value: _selectedTurnLimit,
-                          items:
-                              turnLimitOptions
-                                  .map(
-                                    (v) => DropdownMenuItem<int>(
-                                      value: v,
+                  // **常に見える。** 縦向きと同じ理由で隠すのをやめた
+                  // (名前の入力をダイアログに移したので、この画面で
+                  // キーボードが出ない)。
+                  Builder(
+                    builder:
+                        (_) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            DropdownButtonFormField<int>(
+                              value: _selectedModeKey,
+                              items:
+                                  options.entries.map((e) {
+                                    final isSelfTurnMode =
+                                        e.key == -1 || e.key == -3;
+                                    final enabled =
+                                        !isSelfTurnMode || selfTurnEnabled;
+                                    return DropdownMenuItem<int>(
+                                      value: e.key,
+                                      enabled: enabled,
                                       child: Text(
-                                        v == 0 ? t.get('no_limit') : '$v',
-                                        style: const TextStyle(fontSize: 13),
+                                        e.value,
+                                        style: TextStyle(
+                                          color: enabled ? null : Colors.grey,
+                                          fontSize: 13,
+                                        ),
                                       ),
-                                    ),
-                                  )
-                                  .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedTurnLimit = v);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: t.get('turn_limit_setting'),
-                            isDense: true,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<int>(
-                          value: _selectedTimeLimitMinutes,
-                          items:
-                              timeLimitOptions
-                                  .map(
-                                    (v) => DropdownMenuItem<int>(
-                                      value: v,
-                                      child: Text(
-                                        v == 0
-                                            ? t.get('no_limit')
-                                            : t.get(
-                                              'minutes_suffix',
-                                              args: {'n': '$v'},
+                                    );
+                                  }).toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedModeKey = v);
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: t.get('game_mode'),
+                                isDense: true,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownButtonFormField<int>(
+                              value: _selectedTurnLimit,
+                              items:
+                                  turnLimitOptions
+                                      .map(
+                                        (v) => DropdownMenuItem<int>(
+                                          value: v,
+                                          child: Text(
+                                            v == 0 ? t.get('no_limit') : '$v',
+                                            style: const TextStyle(
+                                              fontSize: 13,
                                             ),
-                                        style: const TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _selectedTimeLimitMinutes = v);
-                            }
-                          },
-                          decoration: InputDecoration(
-                            labelText: t.get('time_limit_setting'),
-                            isDense: true,
-                          ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedTurnLimit = v);
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: t.get('turn_limit_setting'),
+                                isDense: true,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            DropdownButtonFormField<int>(
+                              value: _selectedTimeLimitMinutes,
+                              items:
+                                  timeLimitOptions
+                                      .map(
+                                        (v) => DropdownMenuItem<int>(
+                                          value: v,
+                                          child: Text(
+                                            v == 0
+                                                ? t.get('no_limit')
+                                                : t.get(
+                                                  'minutes_suffix',
+                                                  args: {'n': '$v'},
+                                                ),
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedTimeLimitMinutes = v);
+                                }
+                              },
+                              decoration: InputDecoration(
+                                labelText: t.get('time_limit_setting'),
+                                isDense: true,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
                   ),
                   const SizedBox(height: 8),
                   // 投げ順ルーレット (2 人以上のときのみ表示)
