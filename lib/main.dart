@@ -4597,6 +4597,14 @@ class _GameScreenState extends State<GameScreen>
       _lastTapTime = null;
       _lastTapPlayerId = null;
     });
+    // **止まった時計を回し直す。** セットが終わったところで止めている
+    // ので、戻しただけだと経過時間が固まったままになる (codex 指摘
+    // 2026-12-03)。
+    _resetElapsedTimer();
+    // **戻した状態で保存し直す。** `_saveInterimResult` は戦績
+    // (Firestore) しか見ない。ここで控えておかないと、戻した直後に
+    // アプリを閉じたとき、**取り消したはずの投擲が復活する**。
+    _persistMatchSnapshot();
   }
 
   void _showPinTipsDialog(BuildContext context) {
