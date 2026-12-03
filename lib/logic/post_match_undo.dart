@@ -48,6 +48,9 @@ class PostMatchSnapshot {
                   // (ユーザ報告 2026-12-03)。main.dart 側の
                   // _saveMatchEndSnapshot には元から入っていた。
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistoryLen': p.matchScoreHistory.length,
                   // 試合終了処理の finalize で +1 されているため、-1 補正
                   'setFinalScoresLen':
@@ -109,6 +112,10 @@ PostMatchUndoResult applyPostMatchUndo(
     // (0.6.x 以前のスナップショットには無いので空で埋める)
     final missRaw = ps['missSnapshot'];
     p.missSnapshot = missRaw is List ? List<int>.from(missRaw) : <int>[];
+    // 投げ順も戻す (無ければ先頭)。
+    p.throwerIndex = (ps['throwerIndex'] as num?)?.toInt() ?? 0;
+    final thrRaw = ps['throwerSnapshot'];
+    p.throwerSnapshot = thrRaw is List ? List<int>.from(thrRaw) : <int>[];
     while (p.matchScoreHistory.length > (ps['matchScoreHistoryLen'] as int)) {
       p.matchScoreHistory.removeLast();
     }
@@ -141,6 +148,9 @@ PostMatchUndoResult applyPostMatchUndo(
         // 入力できなくなっていた。戻し方は通常の Undo と同じ。
         if (p.missSnapshot.isNotEmpty) {
           p.consecutiveMisses = p.missSnapshot.removeLast();
+          // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+          // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+          p.undoThrowerStep();
           p.isDisqualified = p.consecutiveMisses >= match.maxMisses;
         }
       }

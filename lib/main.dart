@@ -2493,6 +2493,35 @@ class _GameScreenState extends State<GameScreen>
   int currentTurnInSet = 1;
   bool isSetFinished = false;
   Map<String, int> turnInProgressScores = {};
+
+  /// このターンに**実際に投げた人**を集める。`チーム id → メンバー id`。
+  ///
+  /// **画面側に「投げた人」の入れ物を持たない。** turnInProgressScores は
+  /// 30 か所近くで足したり消したり clear したりしているので、同じものを
+  /// もう 1 本並べると必ずどこかで同期が漏れる (取り消しの処理が
+  /// 切り出し側と本体でズレていた前例がある)。
+  ///
+  /// 投げた人は Player 自身が `throwerSnapshot` で覚えていて、
+  /// **取り消しの作法もそちらに揃っている**。だからここでは毎回そこから作る。
+  /// 1 ターンに同じチームが 2 回投げることは無いので、
+  /// 「直近の投擲の投げ手」がそのままこのターンの投げ手になる。
+  ///
+  /// **システムが埋めた得点は入れない** (実際に投げていないので、
+  /// 個人別の成績に混ぜてはいけない)。
+  Map<String, String> _throwersFor(Map<String, int> scores) {
+    final out = <String, String>{};
+    for (final p in widget.match.players) {
+      if (!scores.containsKey(p.id)) continue;
+      if (systemCalculatedIds.contains(p.id)) continue;
+      if (!p.isTeam || p.throwerSnapshot.isEmpty) continue;
+      final idx = p.throwerSnapshot.last;
+      if (idx >= 0 && idx < p.members.length) {
+        out[p.id] = p.members[idx].id;
+      }
+    }
+    return out;
+  }
+
   Set<String> systemCalculatedIds = {};
 
   // 勝利メッセージ用フラグ
@@ -2660,6 +2689,9 @@ class _GameScreenState extends State<GameScreen>
         // missSnapshot から投擲前 miss 回数を復元 (非ミス投擲 rollback でも正しく戻る)
         if (p.missSnapshot.isNotEmpty) {
           p.consecutiveMisses = p.missSnapshot.removeLast();
+          // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+          // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+          p.undoThrowerStep();
           p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
         }
       }
@@ -2830,6 +2862,9 @@ class _GameScreenState extends State<GameScreen>
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistory': List<int>.from(p.matchScoreHistory),
                   'setFinalScores': List<int>.from(p.setFinalScores),
                 },
@@ -2876,6 +2911,11 @@ class _GameScreenState extends State<GameScreen>
         p.scoreHistory = List<int>.from(saved['scoreHistory'] as List);
         p.scoreSnapshot = List<int>.from(saved['scoreSnapshot'] as List);
         p.missSnapshot = List<int>.from(saved['missSnapshot'] as List);
+        // 投げ順も戻す (無ければ 0 = 先頭。古い控えとの互換)。
+        p.throwerIndex = (saved['throwerIndex'] as num?)?.toInt() ?? 0;
+        p.throwerSnapshot = List<int>.from(
+          (saved['throwerSnapshot'] as List?) ?? const <int>[],
+        );
         p.matchScoreHistory = List<int>.from(
           saved['matchScoreHistory'] as List,
         );
@@ -3069,6 +3109,7 @@ class _GameScreenState extends State<GameScreen>
             TurnRecord(
               currentTurnInSet,
               Map.from(turnInProgressScores),
+              throwerIds: _throwersFor(turnInProgressScores),
               systemCalculated: Set.from(systemCalculatedIds),
             ),
           );
@@ -3090,6 +3131,7 @@ class _GameScreenState extends State<GameScreen>
               TurnRecord(
                 currentTurnInSet,
                 Map.from(turnInProgressScores),
+                throwerIds: _throwersFor(turnInProgressScores),
                 systemCalculated: Set.from(systemCalculatedIds),
                 scoreAnnotations: Map.from(_turnAnnotations),
               ),
@@ -3192,6 +3234,7 @@ class _GameScreenState extends State<GameScreen>
           TurnRecord(
             currentTurnInSet,
             Map.from(turnInProgressScores),
+            throwerIds: _throwersFor(turnInProgressScores),
             scoreAnnotations: Map.from(_turnAnnotations),
           ),
         );
@@ -3251,6 +3294,7 @@ class _GameScreenState extends State<GameScreen>
           TurnRecord(
             currentTurnInSet,
             Map.from(turnInProgressScores),
+            throwerIds: _throwersFor(turnInProgressScores),
             systemCalculated: Set.from(systemCalculatedIds),
             scoreAnnotations: Map.from(_turnAnnotations),
           ),
@@ -3298,6 +3342,7 @@ class _GameScreenState extends State<GameScreen>
             TurnRecord(
               currentTurnInSet,
               Map.from(turnInProgressScores),
+              throwerIds: _throwersFor(turnInProgressScores),
               systemCalculated: Set.from(systemCalculatedIds),
               scoreAnnotations: Map.from(_turnAnnotations),
             ),
@@ -3971,6 +4016,9 @@ class _GameScreenState extends State<GameScreen>
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistoryLen': p.matchScoreHistory.length,
                   'setFinalScoresLen': p.setFinalScores.length,
                 },
@@ -4001,6 +4049,9 @@ class _GameScreenState extends State<GameScreen>
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
+                  // チーム戦の投げ順も丸ごと控える。**ミスの控えと必ず対にする。**
+                  'throwerIndex': p.throwerIndex,
+                  'throwerSnapshot': List<int>.from(p.throwerSnapshot),
                   'matchScoreHistoryLen': p.matchScoreHistory.length,
                   // 試合終了処理の finalize で +1 されているため、-1 補正
                   'setFinalScoresLen':
@@ -4048,6 +4099,11 @@ class _GameScreenState extends State<GameScreen>
       final missSnapRaw = ps['missSnapshot'];
       p.missSnapshot =
           missSnapRaw is List ? List<int>.from(missSnapRaw) : <int>[];
+      // 投げ順も戻す (無ければ先頭。チーム戦より前の控えとの互換)。
+      p.throwerIndex = (ps['throwerIndex'] as num?)?.toInt() ?? 0;
+      final thrSnapRaw = ps['throwerSnapshot'];
+      p.throwerSnapshot =
+          thrSnapRaw is List ? List<int>.from(thrSnapRaw) : <int>[];
       while (p.matchScoreHistory.length > (ps['matchScoreHistoryLen'] as int))
         p.matchScoreHistory.removeLast();
       while (p.setFinalScores.length > (ps['setFinalScoresLen'] as int))
@@ -4087,6 +4143,9 @@ class _GameScreenState extends State<GameScreen>
           // 戻し方は通常の Undo (_undo) と同じにする。
           if (p.missSnapshot.isNotEmpty) {
             p.consecutiveMisses = p.missSnapshot.removeLast();
+            // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+            // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+            p.undoThrowerStep();
             p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
           }
         }
@@ -4239,6 +4298,9 @@ class _GameScreenState extends State<GameScreen>
         //      失格が発火しないバグがあった)
         if (p.missSnapshot.isNotEmpty) {
           p.consecutiveMisses = p.missSnapshot.removeLast();
+          // 投げる人も同じだけ戻す。**ミス回数を戻す所と必ず対にする**
+          // (ここがズレると、取り消すたびに投擲者が入れ替わる)。
+          p.undoThrowerStep();
           p.isDisqualified = p.consecutiveMisses >= widget.match.maxMisses;
         }
       }
@@ -4596,6 +4658,7 @@ class _GameScreenState extends State<GameScreen>
           TurnRecord(
             currentTurnInSet,
             Map.from(turnInProgressScores),
+            throwerIds: _throwersFor(turnInProgressScores),
             systemCalculated: Set.from(systemCalculatedIds),
           ),
         );

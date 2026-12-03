@@ -265,6 +265,47 @@ void main() {
       expect(bob.consecutiveMisses, 2, reason: '3 投目の前の値に戻るべき');
     });
 
+    test('**チーム戦: 決着を戻すと投げる人の位置も戻る**', () {
+      // 投げ順が戻らないと、戻したあと別の人が投げることになる。
+      bob.members = const [
+        TeamMember(id: 'b-0', name: 'A'),
+        TeamMember(id: 'b-1', name: 'B'),
+      ];
+      bob.scoreHistory.addAll([5, 5]);
+      bob.scoreSnapshot.addAll([0, 5]);
+      bob.missSnapshot.addAll([0, 0]);
+      bob.throwerSnapshot.addAll([0, 1]);
+      bob.throwerIndex = 0; // 2 投して一周した
+      bob.currentScore = 10;
+      bob.matchScoreHistory.addAll([5, 5]);
+      alice.currentScore = 50;
+      alice.scoreHistory.add(50);
+      alice.scoreSnapshot.add(0);
+      alice.missSnapshot.add(0);
+      alice.matchScoreHistory.add(50);
+
+      _simulateMatchEnd(
+        match,
+        winner: alice,
+        lastTurn: TurnRecord(
+          2,
+          {alice.id: 50, bob.id: 5},
+          throwerIds: {bob.id: 'b-1'},
+        ),
+      );
+      applyPostMatchUndo(
+        match,
+        PostMatchSnapshot.capture(
+          match: match,
+          currentTurnInSet: 2,
+          setWinner: alice,
+        ),
+      );
+
+      expect(bob.currentThrower!.name, 'B', reason: '2 投目を投げた人に戻るべき');
+      expect(bob.throwerSnapshot, [0]);
+    });
+
     test('2 ミスまでなら戻しても失格にならない', () {
       bob.scoreHistory.addAll([0, 0]);
       bob.scoreSnapshot.addAll([0, 0]);
