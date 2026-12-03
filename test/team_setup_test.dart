@@ -34,7 +34,7 @@ void main() {
         assign: {'p0': 0, 'p1': 0, 'p2': 1},
         nameFor: (n) => 'チーム$n',
       );
-      expect(teams[0].displayName, 'A/B');
+      expect(teams[0].membersLabel, 'A/B');
       expect(teams[0].currentThrower!.name, 'A');
     });
 

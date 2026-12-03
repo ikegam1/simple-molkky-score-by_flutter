@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.11+176';
+const String _kAppVersion = '1.17.8+173';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.11';
+const String _kDisplayVersion = 'v1.17.8';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -293,6 +293,8 @@ class L10n {
       'team_mode': 'Team match',
       'team_count': 'Teams',
       'team_n': 'Team {n}',
+      'team_name_title': 'Team names',
+      'team_name_hint': 'Start as is, or rename them',
       'team_needs_member': 'Every team needs at least one player',
       'team_order_edit': 'Throw order in team',
       'player_entry_open': 'Add / edit players ({n})',
@@ -422,6 +424,8 @@ class L10n {
       'team_mode': 'チーム戦',
       'team_count': 'チーム数',
       'team_n': 'チーム{n}',
+      'team_name_title': 'チーム名',
+      'team_name_hint': 'そのままでも始められます',
       'team_needs_member': '全てのチームに 1 人以上入れてください',
       'team_order_edit': 'チーム内の投げ順',
       'player_entry_open': 'プレイヤーを追加・編集 ({n}人)',
@@ -1201,6 +1205,39 @@ class _SetupScreenState extends State<SetupScreen> {
     _teamAssign
       ..clear()
       ..addAll(next);
+  }
+
+  /// チーム名。**開始前のダイアログで決める** (ユーザ要望 2026-12-03)。
+  ///
+  /// 空なら「チーム1」。保存はしない (次に開いたときは既定に戻る)。
+  final List<String> _teamNames = <String>[];
+
+  /// このチーム番号 (0 始まり) の名前。付けていなければ既定の「チーム1」。
+  String _teamNameFor(int ti, L10n t) {
+    if (ti < _teamNames.length && _teamNames[ti].trim().isNotEmpty) {
+      return _teamNames[ti].trim();
+    }
+    return t.get('team_n', args: {'n': '${ti + 1}'});
+  }
+
+  /// チーム名を決めるダイアログ。**ゲーム開始を押した直後**に挟む
+  /// (ユーザ要望 2026-12-03)。チーム戦のときだけ。
+  ///
+  /// 既定は「チーム1」「チーム2」で、**そのまま開始できる**。
+  /// 誰が入っているかも並べる (割り当てを変えるのはここではしない)。
+  ///
+  /// 戻り値は決まった名前。`null` なら「キャンセル」= 開始しない。
+  Future<List<String>?> _showTeamNameDialog(L10n t) {
+    final teams = buildTeams(
+      roster: _registeredPlayers,
+      teamCount: _teamCount,
+      assign: _teamAssign,
+      nameFor: (n) => _teamNameFor(n - 1, t),
+    );
+    return showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => _TeamNameDialog(teams: teams),
+    );
   }
 
   /// プレイヤー 1 行に出すチームの選択。チーム戦のときだけ。
@@ -2117,6 +2154,18 @@ class _SetupScreenState extends State<SetupScreen> {
       }
     }
 
+    // チーム名を決める画面を挟む (ユーザ要望 2026-12-03)。
+    // **そのままでも始められる** (既定は「チーム1」「チーム2」)。
+    // 投げ順ルーレットより前に出す。ルーレットには付けた名前が並ぶ。
+    if (_teamMode) {
+      final named = await _showTeamNameDialog(t);
+      if (!mounted) return;
+      if (named == null) return; // 「キャンセル」= 開始しない
+      _teamNames
+        ..clear()
+        ..addAll(named);
+    }
+
     // **ここで Player を作り直している。** チーム戦ではここがチームの
     // 組み立て場所になる (codex 指摘 2026-12-03: members の引き継ぎ漏れに注意)。
     //
@@ -2128,7 +2177,7 @@ class _SetupScreenState extends State<SetupScreen> {
               roster: _registeredPlayers,
               teamCount: _teamCount,
               assign: _teamAssign,
-              nameFor: (n) => t.get('team_n', args: {'n': '$n'}),
+              nameFor: (n) => _teamNameFor(n - 1, t),
             )
             : _registeredPlayers
                 .asMap()
@@ -2420,14 +2469,24 @@ class _SetupScreenState extends State<SetupScreen> {
                             title: Text(
                               '${i + 1}. ${_registeredPlayers[i].name}',
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete),
-                              onPressed: () {
-                                setState(() {
-                                  _registeredPlayers.removeAt(i);
-                                });
-                                _savePlayers();
-                              },
+                            // **チームの番号はここにも出す**
+                            // (ユーザ要望 2026-12-03)。プレイヤー設定の
+                            // ダイアログを開かなくても振り分けを直せる。
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_teamMode)
+                                  _buildTeamPicker(_registeredPlayers[i]),
+                                IconButton(
+                                  icon: const Icon(Icons.delete),
+                                  onPressed: () {
+                                    setState(() {
+                                      _registeredPlayers.removeAt(i);
+                                    });
+                                    _savePlayers();
+                                  },
+                                ),
+                              ],
                             ),
                           ),
                       ],
@@ -2651,14 +2710,24 @@ class _SetupScreenState extends State<SetupScreen> {
                               '${i + 1}. ${_registeredPlayers[i].name}',
                               style: const TextStyle(fontSize: 13),
                             ),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.delete, size: 18),
-                              onPressed: () {
-                                setState(() {
-                                  _registeredPlayers.removeAt(i);
-                                });
-                                _savePlayers();
-                              },
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_teamMode)
+                                  _buildTeamPicker(
+                                    _registeredPlayers[i],
+                                    dense: true,
+                                  ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete, size: 18),
+                                  onPressed: () {
+                                    setState(() {
+                                      _registeredPlayers.removeAt(i);
+                                    });
+                                    _savePlayers();
+                                  },
+                                ),
+                              ],
                             ),
                             dense: true,
                           ),
@@ -4037,6 +4106,15 @@ class _GameScreenState extends State<GameScreen>
                             dense: true,
                             leading: const Icon(Icons.drag_handle, size: 20),
                             title: Text(reorderList[i].displayName),
+                            // 誰が入っているチームかは、チーム名だけでは分からない
+                            // (ユーザ要望 2026-12-03 で名前を付けられるようにしたため)。
+                            subtitle:
+                                reorderList[i].isTeam
+                                    ? Text(
+                                      reorderList[i].membersLabel,
+                                      style: const TextStyle(fontSize: 11),
+                                    )
+                                    : null,
                             trailing:
                                 reorderList[i].isTeam
                                     ? IconButton(
@@ -5255,6 +5333,15 @@ class _GameScreenState extends State<GameScreen>
                                   size: 20,
                                 ),
                                 title: Text(reorderList[i].displayName),
+                                // 誰が入っているチームかは、チーム名だけでは分からない
+                                // (ユーザ要望 2026-12-03 で名前を付けられるようにしたため)。
+                                subtitle:
+                                    reorderList[i].isTeam
+                                        ? Text(
+                                          reorderList[i].membersLabel,
+                                          style: const TextStyle(fontSize: 11),
+                                        )
+                                        : null,
                                 // **チーム内の投げ順もここで変えられる**
                                 // (ユーザ要望 2026-12-03)。別のダイアログに
                                 // するのは、ここが既に並べ替えリストで、
@@ -5621,6 +5708,15 @@ class _GameScreenState extends State<GameScreen>
                                   size: 20,
                                 ),
                                 title: Text(reorderList[i].displayName),
+                                // 誰が入っているチームかは、チーム名だけでは分からない
+                                // (ユーザ要望 2026-12-03 で名前を付けられるようにしたため)。
+                                subtitle:
+                                    reorderList[i].isTeam
+                                        ? Text(
+                                          reorderList[i].membersLabel,
+                                          style: const TextStyle(fontSize: 11),
+                                        )
+                                        : null,
                                 // **チーム内の投げ順もここで変えられる**
                                 // (ユーザ要望 2026-12-03)。別のダイアログに
                                 // するのは、ここが既に並べ替えリストで、
@@ -5901,9 +5997,9 @@ class _GameScreenState extends State<GameScreen>
       // (ユーザ要望 2026-12-03)。1 文字目はそのまま、2〜3 文字目を
       // 小さく添えて「マスラ9 - ホシノ6」のように見せる。
       //
-      // **チーム戦では表示名 (メンバーを / でつないだもの) から取る。**
-      // `p.name` は「チーム1」なので、全チームが「チ」になってしまう。
-      final label = shortNameLabel(p.displayName);
+      // **チーム戦ではメンバーの名前から取る。**
+      // チーム名は既定だと「チーム1」なので、全チームが「チ」になる。
+      final label = shortNameLabel(p.membersLabel);
       final List<InlineSpan> spans = [
         if (label.head.isNotEmpty)
           TextSpan(text: label.head, style: smallStyle),
@@ -9191,6 +9287,109 @@ class _ThrowOrderRouletteDialogState extends State<_ThrowOrderRouletteDialog> {
       // 停止後 1 秒で自動遷移する完全自動フローのため、
       // 「開始」も「キャンセル」ボタンも出さない (ユーザ要望)。
       actions: const <Widget>[],
+    );
+  }
+}
+
+/// チーム名を決めるダイアログ。
+///
+/// **チーム戦でゲーム開始を押した直後に挟む** (ユーザ要望 2026-12-03)。
+/// 既定は「チーム1」「チーム2」で、**そのまま開始できる**。
+/// 誰が入っているかも並べる (割り当てを変えるのはここではしない)。
+///
+/// **StatefulWidget にしてある。** 入力欄の controller を呼び元で持つと、
+/// `showDialog` の Future はダイアログが閉じ**始めた**時点で返るので、
+/// 閉じるアニメーションの途中で dispose 済みの controller が使われる。
+class _TeamNameDialog extends StatefulWidget {
+  final List<Player> teams;
+  const _TeamNameDialog({required this.teams});
+
+  @override
+  State<_TeamNameDialog> createState() => _TeamNameDialogState();
+}
+
+class _TeamNameDialogState extends State<_TeamNameDialog> {
+  late final List<TextEditingController> _controllers;
+
+  @override
+  void initState() {
+    super.initState();
+    _controllers = <TextEditingController>[
+      for (final team in widget.teams) TextEditingController(text: team.name),
+    ];
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    return AlertDialog(
+      title: Text(t.get('team_name_title')),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  t.get('team_name_hint'),
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              ),
+              for (int i = 0; i < widget.teams.length; i++) ...<Widget>[
+                TextField(
+                  controller: _controllers[i],
+                  // ラベルは置かない。**既定の名前がそのまま入っている**
+                  // ので、何番のチームかは中身で分かる。
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  maxLength: 12,
+                  buildCounter:
+                      (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        maxLength,
+                      }) => null,
+                ),
+                // **誰がそのチームか**も出す (ユーザ要望)。
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, top: 2, bottom: 12),
+                  child: Text(
+                    widget.teams[i].membersLabel,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t.get('cancel')),
+        ),
+        TextButton(
+          onPressed:
+              () => Navigator.pop(context, <String>[
+                for (final c in _controllers) c.text.trim(),
+              ]),
+          child: Text(t.get('start_game')),
+        ),
+      ],
     );
   }
 }
