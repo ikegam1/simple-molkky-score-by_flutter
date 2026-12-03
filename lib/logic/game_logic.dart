@@ -33,6 +33,7 @@ class GameLogic {
       player.consecutiveMisses++;
       if (player.consecutiveMisses >= match.maxMisses) {
         player.isDisqualified = true;
+        player.currentScore = 0;
       }
       player.endThrow(points);
       return;
@@ -42,7 +43,12 @@ class GameLogic {
       points = 0;
       player.consecutiveMisses++;
       if (player.consecutiveMisses >= match.maxMisses) {
+        // **3 ミスしたセットは 0 点。** 公式ルールで、モードによる例外は
+        // ない (ユーザ指摘 2026-12-03)。100均は 1 セット目の点を
+        // 2 セット目に持ち越す (目標が `100 - 1 セット目`) ので、
+        // 残すとそのまま効いてしまっていた。
         player.isDisqualified = true;
+        player.currentScore = 0;
       }
     } else {
       // ミス回数をリセット
