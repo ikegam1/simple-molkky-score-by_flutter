@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.9+174';
+const String _kAppVersion = '1.17.10+175';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.9';
+const String _kDisplayVersion = 'v1.17.10';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -5033,6 +5033,10 @@ class _GameScreenState extends State<GameScreen>
         // (読む側で `!= false` と見る)。
         'completed': completed,
         if (completed) 'winner': finalWinner?.name ?? 'DRAW',
+        // **引き分けはこちらで持つ。** 勝者の欄が `DRAW` かどうかで
+        // 見ていたので、「DRAW」という名前が勝つと引き分けに化けていた
+        // (ユーザ報告 2026-12-03)。`winner` は古いアプリのために残す。
+        if (completed) 'isDraw': finalWinner == null,
         'appVersion': _kAppVersion,
         'platform': _getPlatform(),
         if (match.turnLimitPerSet != null)
@@ -5126,9 +5130,13 @@ class _GameScreenState extends State<GameScreen>
       }
     }
     String? resolvedWinnerName;
+    bool resolvedIsDraw = false;
     if (widget.match.isMatchOver) {
+      // 引き分けは名前ではなくフラグで渡す (名前が `DRAW` の人と
+      // 見分けが付かなくなるため)。
+      resolvedIsDraw = widget.match.isMatchDraw;
       resolvedWinnerName =
-          widget.match.isMatchDraw ? 'DRAW' : widget.match.matchWinner?.name;
+          resolvedIsDraw ? null : widget.match.matchWinner?.name;
     }
     Navigator.push(
       context,
@@ -5141,6 +5149,7 @@ class _GameScreenState extends State<GameScreen>
               isHyakin: widget.match.type == MatchType.hyakin,
               consecutiveSuccesses: widget.match.consecutiveSuccesses,
               winnerName: resolvedWinnerName,
+              isDraw: resolvedIsDraw,
             ),
       ),
     );
@@ -7286,6 +7295,12 @@ class HistoryPage extends StatelessWidget {
   final DateTime? startTime;
   final List<Player>? players;
   final String? winnerName;
+
+  /// 引き分けだったか。
+  ///
+  /// **古い戦績は `winnerName` が `DRAW`** で引き分けを表していた。
+  /// 読むときはそちらも受け付ける ([_isDraw])。
+  final bool isDraw;
   final bool isSelf5Turn;
   final bool isSelf6Turn;
   final int consecutiveSuccesses;
@@ -7310,6 +7325,7 @@ class HistoryPage extends StatelessWidget {
     this.startTime,
     this.players,
     this.winnerName,
+    this.isDraw = false,
     this.isSelf5Turn = false,
     this.isSelf6Turn = false,
     this.consecutiveSuccesses = 0,
@@ -7318,6 +7334,9 @@ class HistoryPage extends StatelessWidget {
     this.matchTypeName,
     this.isIncomplete = false,
   });
+
+  /// 引き分けか。**古い戦績は勝者の欄が `DRAW`** なので、そちらも見る。
+  bool get _isDraw => isDraw || winnerName == 'DRAW';
 
   Map<String, int> _finalSetWins(List<Player> allPlayers) {
     final wins = <String, int>{for (var p in allPlayers) p.id: 0};
@@ -7450,7 +7469,7 @@ class HistoryPage extends StatelessWidget {
     Map<String, int> totals,
     Map<String, int> wins,
   ) {
-    if (winnerName == 'DRAW') return L10n.of(context).get('match_draw');
+    if (_isDraw) return L10n.of(context).get('match_draw');
     if (winnerName != null &&
         winnerName!.trim().isNotEmpty &&
         winnerName != 'None')
@@ -7575,8 +7594,8 @@ class HistoryPage extends StatelessWidget {
               DownloadableMatchResult(
                 players: allPlayers,
                 sets: visibleSets,
-                isMatchDraw: winnerName == 'DRAW',
-                winnerName: winnerName == 'DRAW' ? '' : (winnerName ?? ''),
+                isMatchDraw: _isDraw,
+                winnerName: _isDraw ? '' : (winnerName ?? ''),
                 matchTypeName: matchTypeName ?? '',
                 // **試合の日付を渡す。** 渡さないと「今日」が入る。
                 playedAt: match?.startTime ?? startTime,
@@ -8032,7 +8051,7 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                     }
                     final completed = _isCompleted(data);
                     final winner = data['winner'] ?? "???";
-                    final isDraw = completed && winner == 'DRAW';
+                    final isDraw = completed && isDrawRecord(data);
                     return ListTile(
                       leading: Icon(
                         !completed
@@ -8214,6 +8233,7 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                 startTime: start,
                 players: players,
                 winnerName: isSelfTurnMode ? null : data['winner'] as String?,
+                isDraw: isDrawRecord(data),
                 isSelf5Turn: isSelf5Turn,
                 isSelf6Turn: isSelf6Turn,
                 isHyakin: isHyakin,

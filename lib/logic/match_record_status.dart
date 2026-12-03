@@ -15,6 +15,20 @@ bool isSelfTurnRecord(Map<String, dynamic> data) =>
 /// 過去の記録が全部「未完了」に落ちて戦績から消える。
 bool isCompletedRecord(Map<String, dynamic> data) => data['completed'] != false;
 
+/// 引き分けの試合か。
+///
+/// **古い戦績は勝者の欄に `DRAW` と書いて引き分けを表していた。**
+/// そのため「DRAW」という名前のプレイヤーやチームが勝つと、
+/// **勝ったのに引き分けとして出る** (ユーザ報告 2026-12-03)。
+///
+/// いまは `isDraw` を別に持つ。読むときだけ、`isDraw` が無い古い記録を
+/// 旧い書き方で判定する。
+bool isDrawRecord(Map<String, dynamic> data) {
+  final flag = data['isDraw'];
+  if (flag is bool) return flag;
+  return data['winner'] == 'DRAW';
+}
+
 /// 戦績の一覧に出すか。
 ///
 /// **未完了は既定で出さない。** 中断した試合で埋まると、普段見たい記録が

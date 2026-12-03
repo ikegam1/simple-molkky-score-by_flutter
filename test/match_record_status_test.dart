@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_molkky_score/logic/match_record_status.dart';
 
@@ -175,6 +177,41 @@ void main() {
     test('知らない種別では空にする', () {
       expect(matchTypeLabelOf({'matchType': 'MatchType.unknown'}), '');
       expect(matchTypeLabelOf({}), '');
+    });
+  });
+
+  group('引き分けの判定', () {
+    test('**`isDraw` を見る**', () {
+      expect(isDrawRecord(<String, dynamic>{'isDraw': true}), isTrue);
+      expect(isDrawRecord(<String, dynamic>{'isDraw': false}), isFalse);
+    });
+
+    test('**`DRAW` という名前が勝っても引き分けにしない**', () {
+      // ユーザ報告 2026-12-03。勝者の欄が `DRAW` かどうかで見ていたので、
+      // この名前のチーム / プレイヤーが勝つと引き分けに化けていた。
+      expect(
+        isDrawRecord(<String, dynamic>{'isDraw': false, 'winner': 'DRAW'}),
+        isFalse,
+        reason: '勝ったのに引き分けになっている',
+      );
+    });
+
+    test('**保存するときに `isDraw` を入れている** (実装を読む)', () {
+      // ここを落とすと、読む側を直しても引き分けが記録されない。
+      // `_uploadMatchData` は 8000 行のウィジェットの中にあって
+      // 単体では呼べないので、実装を読んで確かめる。
+      final src = File('lib/main.dart').readAsStringSync();
+      expect(
+        src.contains("'isDraw': finalWinner == null"),
+        isTrue,
+        reason: '戦績に引き分けを保存していない',
+      );
+    });
+
+    test('古い記録は勝者の欄で見る (`isDraw` が無い)', () {
+      expect(isDrawRecord(<String, dynamic>{'winner': 'DRAW'}), isTrue);
+      expect(isDrawRecord(<String, dynamic>{'winner': 'マスラオ'}), isFalse);
+      expect(isDrawRecord(<String, dynamic>{}), isFalse);
     });
   });
 }
