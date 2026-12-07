@@ -2423,6 +2423,12 @@ class _SetupScreenState extends State<SetupScreen> {
       );
       _nameController.clear();
       _forceShowAllSuggestions = false;
+      // **足した人にもチームを割り当てる** (codex 指摘 2026-12-07)。
+      // チェックボックスを先に入れられるようにしたので、
+      // 「チーム戦を入れてから人を足す」順が通るようになった。
+      // ここで振らないと**全員がチーム 1** のままになり、
+      // 空のチームができて開始できない。
+      if (_teamMode) _ensureTeamAssign();
     });
     _pendingRawAlias = '';
     // **止めずに回し直す。**

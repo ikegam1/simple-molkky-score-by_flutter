@@ -241,4 +241,35 @@ void main() {
     // 4 人ぶんのチーム選択 + チーム数の選択で 5 つ。
     expect(inDialog(find.byType(DropdownButton<int>)), findsNWidgets(5));
   });
+
+  testWidgets('**チーム戦を先に入れてから人を足しても、両チームに散る**', (tester) async {
+    // チェックボックスを先に入れられるようにしたので、この順が通る
+    // ようになった。振り分けないと**全員がチーム 1** になり、空の
+    // チームができて開始できない (codex 指摘 2026-12-07)。
+    await pumpSetup(tester);
+    await openEntry(tester);
+
+    final cb = inDialog(find.byType(Checkbox)).first;
+    await tester.ensureVisible(cb);
+    await tester.pumpAndSettle();
+    await tester.tap(cb);
+    await tester.pumpAndSettle();
+
+    for (final n in <String>['アア', 'イイ']) {
+      await tester.enterText(find.byType(TextField).first, n);
+      await tester.tap(inDialog(find.byIcon(Icons.add_circle)));
+      await tester.pumpAndSettle();
+    }
+
+    // 2 人ぶんのチーム選択 (+ チーム数) が出て、値が 1 と 2 に分かれる。
+    final pickers =
+        tester
+            .widgetList<DropdownButton<int>>(
+              inDialog(find.byType(DropdownButton<int>)),
+            )
+            .toList();
+    // 先頭はチーム数の選択なので、残りがプレイヤーぶん。
+    final assigned = pickers.skip(1).map((e) => e.value).toSet();
+    expect(assigned, <int>{0, 1}, reason: '全員が同じチームになっている');
+  });
 }
