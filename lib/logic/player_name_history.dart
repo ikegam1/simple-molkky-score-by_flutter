@@ -61,6 +61,13 @@ const String kPlayerNameHistoryPrefsKey = 'player_name_history_v1';
 /// 既存プレイヤーリストから履歴を初期シードするための旧キー。
 const String kLegacyRegisteredPlayersPrefsKey = 'saved_players_v2';
 
+/// チーム名の履歴を保存するキー。
+///
+/// **プレイヤー名とは分けて持つ。** 同じ形で保存するが、混ぜると
+/// プレイヤーの候補にチーム名が出てきてしまう (ユーザ要望 2026-12-07:
+/// チーム名の入力でもサジェストを出す)。
+const String kTeamNameHistoryPrefsKey = 'team_name_history_v1';
+
 /// 名前の比較用正規化。大文字小文字を無視し、前後空白を除去する。
 String normalizePlayerName(String name) => name.trim().toLowerCase();
 

@@ -144,9 +144,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.14+179';
+const String _kAppVersion = '1.17.15+180';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.14';
+const String _kDisplayVersion = 'v1.17.15';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -295,6 +295,12 @@ class L10n {
       'team_n': 'Team {n}',
       'team_name_title': 'Team names',
       'team_name_hint': 'Start as is, or rename them',
+      'team_tips': 'Setting up a team match',
+      'team_tips_1':
+          'The number next to each name is the team that player belongs to. Tap it to change.',
+      'team_tips_2': 'Change how many teams there are with "Teams" (2-4).',
+      'team_tips_3':
+          'After you press Start, you can name the teams (or just start).',
       'team_needs_member': 'Every team needs at least one player',
       'team_order_edit': 'Throw order in team',
       'player_entry_open': 'Add / edit players ({n})',
@@ -426,6 +432,10 @@ class L10n {
       'team_n': 'チーム{n}',
       'team_name_title': 'チーム名',
       'team_name_hint': 'そのままでも始められます',
+      'team_tips': 'チーム戦の設定のしかた',
+      'team_tips_1': '名前の右にある数字が、その人のチームです。押すと変えられます',
+      'team_tips_2': 'チームの数は「チーム数」で変えられます（2〜4）',
+      'team_tips_3': 'ゲーム開始を押すとチーム名を決める画面が出ます（そのままでも始められます）',
       'team_needs_member': '全てのチームに 1 人以上入れてください',
       'team_order_edit': 'チーム内の投げ順',
       'player_entry_open': 'プレイヤーを追加・編集 ({n}人)',
@@ -738,6 +748,7 @@ class _SetupScreenState extends State<SetupScreen> {
     _nameFocusNode.addListener(_onFocusChanged);
     _initApp();
     _loadNameHistory();
+    _loadTeamNameHistory();
     _loadTeamSettings();
     _loadResumable();
   }
@@ -1142,7 +1153,11 @@ class _SetupScreenState extends State<SetupScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        // **Row ではなく Wrap。** 狭い画面 (360px) で英語にすると、
+        // チェックボックス + ラベル + 「?」 + チーム数 が 1 行に
+        // 収まらずはみ出す (codex 指摘 2026-12-07)。
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Checkbox(
               value: _teamMode,
@@ -1160,6 +1175,17 @@ class _SetupScreenState extends State<SetupScreen> {
             Text(
               t.get('team_mode'),
               style: TextStyle(fontSize: dense ? 12 : 14),
+            ),
+            // **使い方をここで出す** (ユーザ要望 2026-12-07)。
+            // チーム戦は「誰が投げるか」と「点がチーム単位」の 2 つが
+            // 分かっていないと戸惑う。
+            IconButton(
+              icon: Icon(Icons.help_outline, size: dense ? 16 : 18),
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              constraints: const BoxConstraints(),
+              tooltip: t.get('team_tips'),
+              onPressed: () => _showTeamTips(t),
             ),
             if (_teamMode) ...[
               const SizedBox(width: 12),
@@ -1192,6 +1218,55 @@ class _SetupScreenState extends State<SetupScreen> {
     );
   }
 
+  /// チーム戦の進み方を 3 行で出す (ユーザ要望 2026-12-07)。
+  void _showTeamTips(L10n t) {
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: Row(
+              children: <Widget>[
+                const Icon(Icons.help_outline, size: 20),
+                const SizedBox(width: 8),
+                Expanded(child: Text(t.get('team_tips'))),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (final key in const <String>[
+                  'team_tips_1',
+                  'team_tips_2',
+                  'team_tips_3',
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text('・'),
+                        Expanded(
+                          child: Text(
+                            t.get(key),
+                            style: const TextStyle(fontSize: 13, height: 1.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(t.get('player_entry_close')),
+              ),
+            ],
+          ),
+    );
+  }
+
   /// チーム数を超える割り当てを畳む。
   int get _maxTeamCount => maxTeamCount(_registeredPlayers.length);
 
@@ -1211,6 +1286,40 @@ class _SetupScreenState extends State<SetupScreen> {
   ///
   /// 空なら「チーム1」。保存はしない (次に開いたときは既定に戻る)。
   final List<String> _teamNames = <String>[];
+
+  /// 使ったチーム名の履歴。**入力のサジェストに使う** (ユーザ要望
+  /// 2026-12-07)。プレイヤー名とは別に持つ (混ぜるとプレイヤーの候補に
+  /// チーム名が出る)。
+  List<PlayerNameHistoryEntry> _teamNameHistory = <PlayerNameHistoryEntry>[];
+
+  Future<void> _loadTeamNameHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final loaded = decodePlayerNameHistory(
+      prefs.getStringList(kTeamNameHistoryPrefsKey),
+    );
+    if (!mounted) return;
+    setState(() => _teamNameHistory = loaded);
+  }
+
+  /// 使ったチーム名を覚える。**既定の「チーム1」は覚えない** (候補に
+  /// 出しても意味がないので)。
+  Future<void> _bumpTeamNameHistory(List<String> names, L10n t) async {
+    var updated = _teamNameHistory;
+    for (int i = 0; i < names.length; i++) {
+      final name = names[i].trim();
+      if (name.isEmpty) continue;
+      if (name == t.get('team_n', args: {'n': '${i + 1}'})) continue;
+      updated = recordPlayerNameUsage(updated, name);
+    }
+    if (identical(updated, _teamNameHistory)) return;
+    if (!mounted) return;
+    _teamNameHistory = updated;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      kTeamNameHistoryPrefsKey,
+      encodePlayerNameHistory(updated),
+    );
+  }
 
   /// このチーム番号 (0 始まり) の名前。付けていなければ既定の「チーム1」。
   String _teamNameFor(int ti, L10n t) {
@@ -1241,7 +1350,8 @@ class _SetupScreenState extends State<SetupScreen> {
     );
     return showDialog<List<String>>(
       context: context,
-      builder: (ctx) => _TeamNameDialog(teams: teams),
+      builder:
+          (ctx) => _TeamNameDialog(teams: teams, history: _teamNameHistory),
     );
   }
 
@@ -2169,6 +2279,8 @@ class _SetupScreenState extends State<SetupScreen> {
       _teamNames
         ..clear()
         ..addAll(named);
+      // 次に出すときの候補にする。
+      unawaited(_bumpTeamNameHistory(named, t));
     }
 
     // **ここで Player を作り直している。** チーム戦ではここがチームの
@@ -9307,7 +9419,11 @@ class _ThrowOrderRouletteDialogState extends State<_ThrowOrderRouletteDialog> {
 /// 閉じるアニメーションの途中で dispose 済みの controller が使われる。
 class _TeamNameDialog extends StatefulWidget {
   final List<Player> teams;
-  const _TeamNameDialog({required this.teams});
+
+  /// 使ったことのあるチーム名。入力中の候補に出す
+  /// (ユーザ要望 2026-12-07)。
+  final List<PlayerNameHistoryEntry> history;
+  const _TeamNameDialog({required this.teams, required this.history});
 
   @override
   State<_TeamNameDialog> createState() => _TeamNameDialogState();
@@ -9315,6 +9431,11 @@ class _TeamNameDialog extends StatefulWidget {
 
 class _TeamNameDialogState extends State<_TeamNameDialog> {
   late final List<TextEditingController> _controllers;
+  late final List<FocusNode> _focusNodes;
+
+  /// いま候補を出している欄。**1 つだけ**出す (全部の欄の下に出ると
+  /// ダイアログが伸びて読めなくなる)。
+  int _activeIndex = -1;
 
   @override
   void initState() {
@@ -9322,6 +9443,18 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     _controllers = <TextEditingController>[
       for (final team in widget.teams) TextEditingController(text: team.name),
     ];
+    _focusNodes = <FocusNode>[for (final _ in widget.teams) FocusNode()];
+    for (int i = 0; i < _focusNodes.length; i++) {
+      final index = i;
+      _focusNodes[i].addListener(() {
+        if (!mounted) return;
+        if (_focusNodes[index].hasFocus) {
+          setState(() => _activeIndex = index);
+        } else if (_activeIndex == index) {
+          setState(() => _activeIndex = -1);
+        }
+      });
+    }
   }
 
   @override
@@ -9329,7 +9462,84 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
     for (final c in _controllers) {
       c.dispose();
     }
+    for (final f in _focusNodes) {
+      f.dispose();
+    }
     super.dispose();
+  }
+
+  /// [index] の欄に出す候補。
+  ///
+  /// **既定の名前のままなら、入力が無いものとして全部出す。** 開いた直後は
+  /// 「チーム1」が入っているので、そのまま絞ると何も出ない。
+  List<PlayerNameHistoryEntry> _suggestionsFor(int index) {
+    if (_activeIndex != index) return const <PlayerNameHistoryEntry>[];
+    final text = _controllers[index].text.trim();
+    final isDefault = text == widget.teams[index].name;
+    return suggestPlayerNames(
+      widget.history,
+      input: isDefault ? '' : text,
+      // 他の欄で使っている名前は出さない (同じ名前のチームを作らない)。
+      excludeNames: <String>{
+        for (int i = 0; i < _controllers.length; i++)
+          if (i != index) _controllers[i].text.trim(),
+      }..removeWhere((e) => e.isEmpty),
+      limit: 5,
+    );
+  }
+
+  Widget _buildSuggestions(int index) {
+    final suggestions = _suggestionsFor(index);
+    if (suggestions.isEmpty) return const SizedBox.shrink();
+    return TextFieldTapRegion(
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Material(
+          elevation: 2,
+          borderRadius: BorderRadius.circular(6),
+          color: Theme.of(context).cardColor,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 132),
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: suggestions.length,
+              itemBuilder:
+                  (context, i) => InkWell(
+                    onTap: () {
+                      _controllers[index].text = suggestions[i].name;
+                      setState(() => _activeIndex = -1);
+                      FocusScope.of(context).unfocus();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.history,
+                            size: 14,
+                            color: Colors.grey.shade500,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              suggestions[i].name,
+                              style: const TextStyle(fontSize: 13),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -9354,6 +9564,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
               for (int i = 0; i < widget.teams.length; i++) ...<Widget>[
                 TextField(
                   controller: _controllers[i],
+                  focusNode: _focusNodes[i],
                   // ラベルは置かない。**既定の名前がそのまま入っている**
                   // ので、何番のチームかは中身で分かる。
                   decoration: const InputDecoration(
@@ -9361,6 +9572,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                     isDense: true,
                   ),
                   maxLength: 12,
+                  onChanged: (_) => setState(() {}),
                   buildCounter:
                       (
                         context, {
@@ -9369,6 +9581,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                         maxLength,
                       }) => null,
                 ),
+                _buildSuggestions(i),
                 // **誰がそのチームか**も出す (ユーザ要望)。
                 Padding(
                   padding: const EdgeInsets.only(left: 4, top: 2, bottom: 12),
