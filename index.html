@@ -162,7 +162,21 @@
     }
     #pre-content .store-btn.play { background: #01875f; }
     #pre-content .store-btn.appstore { background: #0d6efd; }
-    /* Flutter 起動後は非表示 */
+    #pre-content .links {
+      margin-top: 24px;
+      font-size: 0.9rem;
+    }
+    #pre-content .links a { color: #1565c0; }
+    /* Flutter 起動後は非表示。
+
+       **ここを「アプリの下に回して残す」ことはできない。**
+       Flutter は full-page 埋め込みのとき、body 自体に
+       `position: fixed; overflow: hidden` を掛ける。下にずらしても
+       **スクロールして辿り着けない** = 誰にも見えない文字になるだけで、
+       検索の役には立たない (codex 指摘 2026-12-07)。
+
+       残すなら `hostElement` を指定して full-page をやめる必要があり、
+       起動経路に手を入れることになる。実機で確かめてからにする。 */
     body.flutter-loaded #pre-content { display: none; }
   </style>
 </head>
@@ -181,6 +195,14 @@
       <li>日本語・英語対応</li>
     </ul>
     <p class="loading">アプリを読み込み中...</p>
+
+    <!-- **中のページへのリンク。** ここが無いと `guide.html` は
+         どこからもリンクされていないページになり、クローラーに
+         後回しにされる (sitemap に載せるだけでは弱い)。 -->
+    <p class="links">
+      <a href="guide.html">モルックのルールと使い方</a> ・
+      <a href="privacy.html">プライバシーポリシー</a>
+    </p>
 
     <div class="app-promo">
       <h2>スマートフォンアプリ</h2>
