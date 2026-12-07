@@ -151,6 +151,65 @@ void main() {
     expect(find.text('チーム1'), findsOneWidget, reason: '既定に戻していない');
   });
 
+  testWidgets('**チーム戦の使い方を出せる**', (tester) async {
+    // チーム戦は「誰が投げるか」と「点がチーム単位」が分からないと
+    // 戸惑う (ユーザ要望 2026-12-07)。
+    await pumpSetup(tester);
+    await addThreePlayers(tester, team: true);
+
+    // tips はプレイヤー追加ダイアログの中 (チーム戦の行) にある。
+    // **ダイアログの中に限定する** — トップ画面にも「?」がある。
+    await tester.tap(find.byIcon(Icons.person_add_alt));
+    await tester.pumpAndSettle();
+    final tips =
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byIcon(Icons.help_outline),
+            )
+            .first;
+    await tester.ensureVisible(tips);
+    await tester.pumpAndSettle();
+    await tester.tap(tips);
+    await tester.pumpAndSettle();
+
+    expect(find.text('チーム戦の進み方'), findsWidgets);
+    expect(find.textContaining('1人ずつ交代で投げます'), findsOneWidget);
+    expect(find.textContaining('チーム単位'), findsOneWidget);
+  });
+
+  testWidgets('**チーム名の入力でも履歴から候補が出る**', (tester) async {
+    // ユーザ要望 2026-12-07。一度使った名前を次から選べる。
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'team_name_history_v1': <String>[
+        '{"name":"赤組","aliases":[],"count":3,'
+            '"lastUsedAt":"2026-12-06T10:00:00.000"}',
+      ],
+    });
+    tester.view.physicalSize = const Size(420, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const MaterialApp(home: SetupScreen()));
+    await tester.pumpAndSettle();
+    await addThreePlayers(tester, team: true);
+
+    await tester.tap(find.text('ゲーム開始'));
+    await tester.pumpAndSettle();
+    // 1 つ目の欄を触ると、履歴が候補に出る。
+    await tester.tap(find.byType(TextField).first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('赤組'), findsOneWidget, reason: '候補が出ていない');
+
+    // 選ぶと入力欄に入る。
+    await tester.tap(find.text('赤組'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).first).controller?.text,
+      '赤組',
+    );
+  });
+
   testWidgets('**キャンセルしたら始まらない**', (tester) async {
     await pumpSetup(tester);
     await addThreePlayers(tester, team: true);
