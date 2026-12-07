@@ -210,6 +210,42 @@ void main() {
     );
   });
 
+  testWidgets('**狭い画面でもチーム戦の行がはみ出さない**', (tester) async {
+    // 360px の端末 + 英語だと、チェックボックス + ラベル + 「?」 +
+    // チーム数 が 1 行に収まらない (codex 指摘 2026-12-07)。
+    // はみ出すと赤黒の縞が出て、テストも例外で落ちる。
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    tester.view.physicalSize = const Size(360, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const MaterialApp(locale: Locale('en'), home: SetupScreen()),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.person_add_alt));
+    await tester.pumpAndSettle();
+    for (final n in <String>['Alice', 'Bob', 'Carol']) {
+      await tester.enterText(find.byType(TextField), n);
+      await tester.tap(find.byIcon(Icons.add_circle));
+      await tester.pumpAndSettle();
+    }
+    final cb =
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(Checkbox),
+            )
+            .first;
+    await tester.ensureVisible(cb);
+    await tester.pumpAndSettle();
+    await tester.tap(cb);
+    await tester.pumpAndSettle();
+
+    // チーム数のドロップダウンまで出た状態で、例外が出ていないこと。
+    expect(tester.takeException(), isNull, reason: '行がはみ出している');
+  });
+
   testWidgets('**キャンセルしたら始まらない**', (tester) async {
     await pumpSetup(tester);
     await addThreePlayers(tester, team: true);

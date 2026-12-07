@@ -1154,7 +1154,11 @@ class _SetupScreenState extends State<SetupScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        // **Row ではなく Wrap。** 狭い画面 (360px) で英語にすると、
+        // チェックボックス + ラベル + 「?」 + チーム数 が 1 行に
+        // 収まらずはみ出す (codex 指摘 2026-12-07)。
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Checkbox(
               value: _teamMode,
