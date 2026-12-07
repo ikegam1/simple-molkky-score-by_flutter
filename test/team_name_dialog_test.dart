@@ -173,9 +173,11 @@ void main() {
     await tester.tap(tips);
     await tester.pumpAndSettle();
 
-    expect(find.text('チーム戦の進み方'), findsWidgets);
-    expect(find.textContaining('1人ずつ交代で投げます'), findsOneWidget);
-    expect(find.textContaining('チーム単位'), findsOneWidget);
+    // **「設定のしかた」を出す** (ユーザ指摘 2026-12-07)。
+    // 遊び方はやれば分かるので、分かりにくい設定の方を案内する。
+    expect(find.text('チーム戦の設定のしかた'), findsWidgets);
+    expect(find.textContaining('名前の右にある数字'), findsOneWidget);
+    expect(find.textContaining('チームの数'), findsOneWidget);
   });
 
   testWidgets('**チーム名の入力でも履歴から候補が出る**', (tester) async {

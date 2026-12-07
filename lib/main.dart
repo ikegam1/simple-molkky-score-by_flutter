@@ -295,11 +295,10 @@ class L10n {
       'team_n': 'Team {n}',
       'team_name_title': 'Team names',
       'team_name_hint': 'Start as is, or rename them',
-      'team_tips': 'How team matches work',
+      'team_tips': 'Setting up a team match',
       'team_tips_1':
-          'Turns go team by team. Within a team, members throw one after another.',
-      'team_tips_2':
-          'Points, bursts and the 3-miss disqualification are all per team.',
+          'The number next to each name is the team that player belongs to. Tap it to change.',
+      'team_tips_2': 'Change how many teams there are with "Teams" (2-4).',
       'team_tips_3':
           'After you press Start, you can name the teams (or just start).',
       'team_needs_member': 'Every team needs at least one player',
@@ -433,9 +432,9 @@ class L10n {
       'team_n': 'チーム{n}',
       'team_name_title': 'チーム名',
       'team_name_hint': 'そのままでも始められます',
-      'team_tips': 'チーム戦の進み方',
-      'team_tips_1': '順番はチームごとに回り、チームの中では1人ずつ交代で投げます',
-      'team_tips_2': '得点・バースト・3ミス失格は、すべてチーム単位です',
+      'team_tips': 'チーム戦の設定のしかた',
+      'team_tips_1': '名前の右にある数字が、その人のチームです。押すと変えられます',
+      'team_tips_2': 'チームの数は「チーム数」で変えられます（2〜4）',
       'team_tips_3': 'ゲーム開始を押すとチーム名を決める画面が出ます（そのままでも始められます）',
       'team_needs_member': '全てのチームに 1 人以上入れてください',
       'team_order_edit': 'チーム内の投げ順',
