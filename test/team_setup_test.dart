@@ -2,6 +2,8 @@
 //
 // **取り違えると試合が別物になる所。** 名簿 (個人) をチームに畳むところと、
 // 始めてよいかの判定を固定する。
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_molkky_score/logic/team_setup.dart';
 import 'package:simple_molkky_score/models/game_models.dart';
@@ -200,6 +202,59 @@ void main() {
       expect(out.map((e) => e.name), ['B', 'A']);
       expect(out.every((e) => e.members.isEmpty), isTrue);
       expect(out.map((e) => e.initialOrder), [0, 1]);
+    });
+  });
+
+  group('チーム分けをシャッフルする', () {
+    test('**全員にチームが付く**', () {
+      final r = roster(['A', 'B', 'C', 'D', 'E']);
+      final out = shuffleTeamAssign(roster: r, teamCount: 2);
+      expect(out.length, 5);
+      expect(out.values.every((v) => v >= 0 && v < 2), isTrue);
+    });
+
+    test('**人数はできるだけ均す** (5 人 2 チームなら 3 / 2)', () {
+      final r = roster(['A', 'B', 'C', 'D', 'E']);
+      final out = shuffleTeamAssign(roster: r, teamCount: 2);
+      final counts = <int, int>{};
+      for (final v in out.values) {
+        counts[v] = (counts[v] ?? 0) + 1;
+      }
+      expect(counts[0], 3);
+      expect(counts[1], 2);
+    });
+
+    test('3 チームでも均す (7 人なら 3 / 2 / 2)', () {
+      final out = shuffleTeamAssign(
+        roster: roster(['A', 'B', 'C', 'D', 'E', 'F', 'G']),
+        teamCount: 3,
+      );
+      final counts = <int, int>{};
+      for (final v in out.values) {
+        counts[v] = (counts[v] ?? 0) + 1;
+      }
+      expect(counts[0], 3);
+      expect(counts[1], 2);
+      expect(counts[2], 2);
+    });
+
+    test('**乱数を固定すれば同じ結果**', () {
+      final r = roster(['A', 'B', 'C', 'D']);
+      final a = shuffleTeamAssign(roster: r, teamCount: 2, random: Random(42));
+      final b = shuffleTeamAssign(roster: r, teamCount: 2, random: Random(42));
+      expect(a, b);
+    });
+
+    test('**空のチームを作らない** (人数がチーム数以上なら)', () {
+      final out = shuffleTeamAssign(
+        roster: roster(['A', 'B', 'C', 'D']),
+        teamCount: 4,
+      );
+      expect(out.values.toSet(), <int>{0, 1, 2, 3});
+    });
+
+    test('名簿が空でも落ちない', () {
+      expect(shuffleTeamAssign(roster: <Player>[], teamCount: 2), isEmpty);
     });
   });
 }

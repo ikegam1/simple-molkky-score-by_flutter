@@ -145,9 +145,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.16+181';
+const String _kAppVersion = '1.17.17+182';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.16';
+const String _kDisplayVersion = 'v1.17.17';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -296,6 +296,7 @@ class L10n {
       'team_n': 'Team {n}',
       'team_name_title': 'Team names',
       'team_name_hint': 'Start as is, or rename them',
+      'team_shuffle': 'Shuffle teams',
       'regular_players': 'Regulars',
       'regular_register': 'Register',
       'regular_manage': 'Add / Edit',
@@ -441,6 +442,7 @@ class L10n {
       'team_n': 'チーム{n}',
       'team_name_title': 'チーム名',
       'team_name_hint': 'そのままでも始められます',
+      'team_shuffle': 'チーム分けをシャッフル',
       'regular_players': 'いつものプレイヤー',
       'regular_register': '登録する',
       'regular_manage': '追加・編集',
@@ -1178,6 +1180,23 @@ class _SetupScreenState extends State<SetupScreen> {
   /// - すでに入っている人は**押せない** (二重に入らないように)
   ///
   /// 見た目はボタンではなく**グレーのリンク調** (ユーザ指示)。
+  /// チーム分けをランダムに振り直す (ユーザ要望 2026-12-07)。
+  ///
+  /// **人数はできるだけ均す** (5 人 2 チームなら 3 / 2)。手で振り分け
+  /// 直すのは人数が増えるほど面倒なので。
+  void _shuffleTeams() {
+    if (_registeredPlayers.isEmpty) return;
+    setState(() {
+      _teamAssign
+        ..clear()
+        ..addAll(
+          shuffleTeamAssign(roster: _registeredPlayers, teamCount: _teamCount),
+        );
+    });
+    _savePlayers();
+    _entryDialogSetState?.call(() {});
+  }
+
   /// いつものプレイヤーを試合に入れる (ユーザ決定: 案A)。
   void _addRegularPlayerToMatch(String name) {
     // サジェストから選んだときと同じ。IME 変換前の控えは関係ない。
@@ -1274,7 +1293,9 @@ class _SetupScreenState extends State<SetupScreen> {
   }
 
   Widget _buildTeamModeSection(L10n t, {bool dense = false}) {
-    if (_registeredPlayers.length < 2) return const SizedBox.shrink();
+    // **人数に関わらず出す** (ユーザ要望 2026-12-07)。
+    // 2 人入れるまで出さない作りだったが、**見当たらないと探してしまう**。
+    // 人がいないままでは始められない (開始時に弾く)。
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1611,12 +1632,16 @@ class _SetupScreenState extends State<SetupScreen> {
                                 }) => null,
                           ),
                           _buildNameSuggestionCard(dense: true),
+                          const Divider(height: 20),
+                          // **チームの組み方もここでやる**
+                          // (ユーザ要望 2026-12-03)。名前を入れた流れで
+                          // そのまま振り分けられる。
+                          //
+                          // **人が 1 人もいなくても出す**
+                          // (ユーザ要望 2026-12-07)。見当たらないと
+                          // 探してしまうので。
+                          _buildTeamModeSection(t),
                           if (_registeredPlayers.isNotEmpty) ...[
-                            const Divider(height: 20),
-                            // **チームの組み方もここでやる**
-                            // (ユーザ要望 2026-12-03)。名前を入れた流れで
-                            // そのまま振り分けられる。
-                            _buildTeamModeSection(t),
                             Text(
                               t.get(
                                 'player_entry_added',
@@ -1630,7 +1655,7 @@ class _SetupScreenState extends State<SetupScreen> {
                             const SizedBox(height: 4),
                             // チーム戦のときは 1 行ずつ (振り分けが要るので)。
                             // そうでなければチップで詰めて出す。
-                            if (_teamMode)
+                            if (_teamMode) ...[
                               for (final p in List<Player>.from(
                                 _registeredPlayers,
                               ))
@@ -1657,8 +1682,29 @@ class _SetupScreenState extends State<SetupScreen> {
                                       },
                                     ),
                                   ],
-                                )
-                            else
+                                ),
+                              // **チーム分けをやり直せるように**
+                              // (ユーザ要望 2026-12-07)。手で振り分け直すのは
+                              // 人数が増えるほど面倒。
+                              if (_registeredPlayers.length >= 2)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: _shuffleTeams,
+                                    icon: const Icon(Icons.shuffle, size: 18),
+                                    label: Text(
+                                      t.get('team_shuffle'),
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ] else
                               Wrap(
                                 spacing: 6,
                                 runSpacing: 2,
@@ -2377,6 +2423,12 @@ class _SetupScreenState extends State<SetupScreen> {
       );
       _nameController.clear();
       _forceShowAllSuggestions = false;
+      // **足した人にもチームを割り当てる** (codex 指摘 2026-12-07)。
+      // チェックボックスを先に入れられるようにしたので、
+      // 「チーム戦を入れてから人を足す」順が通るようになった。
+      // ここで振らないと**全員がチーム 1** のままになり、
+      // 空のチームができて開始できない。
+      if (_teamMode) _ensureTeamAssign();
     });
     _pendingRawAlias = '';
     // **止めずに回し直す。**

@@ -5,6 +5,8 @@
 // test から呼ぶ。
 library;
 
+import 'dart:math';
+
 import '../models/game_models.dart';
 
 /// チームが成立しているか。
@@ -66,6 +68,24 @@ List<Player> reindexThrowOrder(List<Player> order) => <Player>[
     Player(id: order[i].id, name: order[i].name, initialOrder: i)
       ..members = List<TeamMember>.from(order[i].members),
 ];
+
+/// チームの割り当てをランダムに振り直す (ユーザ要望 2026-12-07)。
+///
+/// **人数はできるだけ均す。** 5 人 2 チームなら 3 / 2 になる
+/// (余りは若い番号のチームに付く)。
+///
+/// [random] はテストから固定するためのもの。省略すると毎回変わる。
+Map<String, int> shuffleTeamAssign({
+  required List<Player> roster,
+  required int teamCount,
+  Random? random,
+}) {
+  if (teamCount < 1) return <String, int>{};
+  final shuffled = List<Player>.from(roster)..shuffle(random);
+  return <String, int>{
+    for (int i = 0; i < shuffled.length; i++) shuffled[i].id: i % teamCount,
+  };
+}
 
 /// チーム数の上限。**人数より多いチームは作れない** (空ができるため)。
 int maxTeamCount(int rosterSize) {
