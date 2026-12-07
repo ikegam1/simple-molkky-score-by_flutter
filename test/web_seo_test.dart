@@ -48,6 +48,25 @@ void main() {
     });
   });
 
+  group('言い回し', () {
+    test('**「サバイバル」とは呼ばない**', () {
+      // 3 ミス失格はモルックの普通のルールで、別の遊び方のように
+      // 聞こえる名前を付けると誤解を招く (ユーザ指摘 2026-12-07)。
+      // 「試合形式の 1 つ」と読めてしまうのが特に悪い。
+      for (final path in <String>[
+        'web/index.html',
+        'web/guide.html',
+        'README.md',
+      ]) {
+        expect(
+          read(path).contains('サバイバル'),
+          isFalse,
+          reason: '$path に「サバイバル」が残っている',
+        );
+      }
+    });
+  });
+
   group('クロールの入口', () {
     test('robots.txt が sitemap を指している', () {
       final src = read('web/robots.txt');
