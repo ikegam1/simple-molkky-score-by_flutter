@@ -24,6 +24,7 @@ import 'models/game_models.dart';
 import 'logic/game_logic.dart';
 import 'logic/two_digit_key_input.dart';
 import 'logic/player_name_history.dart';
+import 'logic/regular_players.dart';
 import 'logic/score_label.dart';
 import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
@@ -144,9 +145,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.15+180';
+const String _kAppVersion = '1.17.16+181';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.15';
+const String _kDisplayVersion = 'v1.17.16';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -295,6 +296,14 @@ class L10n {
       'team_n': 'Team {n}',
       'team_name_title': 'Team names',
       'team_name_hint': 'Start as is, or rename them',
+      'regular_players': 'Regulars',
+      'regular_register': 'Register',
+      'regular_manage': 'Add / Edit',
+      'regular_empty': 'No one registered yet',
+      'regular_add_hint': 'Add by name',
+      'regular_rename': 'Rename',
+      'regular_delete': 'Delete',
+      'regular_delete_confirm': 'Remove "{name}" from the regulars?',
       'team_tips': 'Setting up a team match',
       'team_tips_1':
           'The number next to each name is the team that player belongs to. Tap it to change.',
@@ -432,6 +441,14 @@ class L10n {
       'team_n': 'チーム{n}',
       'team_name_title': 'チーム名',
       'team_name_hint': 'そのままでも始められます',
+      'regular_players': 'いつものプレイヤー',
+      'regular_register': '登録する',
+      'regular_manage': '追加・編集',
+      'regular_empty': 'まだ登録がありません',
+      'regular_add_hint': '名前を入れて追加',
+      'regular_rename': '名前を変える',
+      'regular_delete': '消す',
+      'regular_delete_confirm': '「{name}」をいつものプレイヤーから消しますか？',
       'team_tips': 'チーム戦の設定のしかた',
       'team_tips_1': '名前の右にある数字が、その人のチームです。押すと変えられます',
       'team_tips_2': 'チームの数は「チーム数」で変えられます（2〜4）',
@@ -749,6 +766,7 @@ class _SetupScreenState extends State<SetupScreen> {
     _initApp();
     _loadNameHistory();
     _loadTeamNameHistory();
+    _loadRegularPlayers();
     _loadTeamSettings();
     _loadResumable();
   }
@@ -1087,6 +1105,10 @@ class _SetupScreenState extends State<SetupScreen> {
       // 呼んでいるので、ここには来ない。タイマーを回し直す経路が
       // あとから増えたときのために置いてある。
       if (_suggestionsDismissed) return;
+      // **いつものプレイヤーを登録していたら、履歴は勝手に出さない**
+      // (ユーザ要望 2026-12-07)。すぐ下に自分で選んだ顔ぶれが並ぶので、
+      // そこに履歴が重なると邪魔になる。**打ち始めたときの候補は出す。**
+      if (_regularPlayers.isNotEmpty) return;
       _forceShowAllSuggestions = true;
       _refreshNameEntry();
     });
@@ -1148,6 +1170,109 @@ class _SetupScreenState extends State<SetupScreen> {
   ///
   /// **名簿は個人のまま**で、誰がどのチームかだけをここで決める。
   /// チームは試合を始めるときに組み立てる。
+  /// 「いつものプレイヤー」の欄。**追加済みの下に出す**
+  /// (ユーザ要望 2026-12-07)。
+  ///
+  /// - 登録が無ければ「登録する」だけ
+  /// - あれば**名前を並べ、押すとその人が試合に入る** (ユーザ決定: 案A)
+  /// - すでに入っている人は**押せない** (二重に入らないように)
+  ///
+  /// 見た目はボタンではなく**グレーのリンク調** (ユーザ指示)。
+  /// いつものプレイヤーを試合に入れる (ユーザ決定: 案A)。
+  void _addRegularPlayerToMatch(String name) {
+    // サジェストから選んだときと同じ。IME 変換前の控えは関係ない。
+    _pendingRawAlias = '';
+    _addNamed(name);
+  }
+
+  /// いつものプレイヤーの管理画面を出す。
+  ///
+  /// **追加ダイアログは一度閉じる** (ユーザ要望 2026-12-07)。2 枚重ねると
+  /// 狭い画面で下が隠れる。**閉じたら追加ダイアログに戻す。**
+  Future<void> _showRegularPlayersDialog() async {
+    final wasEntryOpen = _entryDialogSetState != null;
+    if (wasEntryOpen) Navigator.of(context).pop();
+    await showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => _RegularPlayersDialog(
+            initial: _regularPlayers,
+            history: _nameHistory,
+            onChanged: _saveRegularPlayers,
+          ),
+    );
+    if (!mounted) return;
+    if (wasEntryOpen) _showPlayerEntryDialog();
+  }
+
+  Widget _buildRegularPlayersSection(L10n t) {
+    final entered = _registeredPlayers.map((p) => p.name);
+    final linkStyle = TextStyle(
+      fontSize: 13,
+      color: Colors.grey.shade700,
+      decoration: TextDecoration.underline,
+      decorationColor: Colors.grey.shade400,
+    );
+    final doneStyle = TextStyle(
+      fontSize: 13,
+      color: Colors.grey.shade400,
+      decoration: TextDecoration.lineThrough,
+      decorationColor: Colors.grey.shade300,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const Divider(height: 14),
+          Text(
+            t.get('regular_players'),
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          const SizedBox(height: 6),
+          if (_regularPlayers.isEmpty)
+            InkWell(
+              onTap: _showRegularPlayersDialog,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(t.get('regular_register'), style: linkStyle),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 14,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                for (final name in _regularPlayers)
+                  if (isAlreadyEntered(entered, name))
+                    // もう入っている人。押せない。
+                    Text(name, style: doneStyle)
+                  else
+                    InkWell(
+                      onTap: () => _addRegularPlayerToMatch(name),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Text(name, style: linkStyle),
+                      ),
+                    ),
+                InkWell(
+                  onTap: _showRegularPlayersDialog,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text(
+                      t.get('regular_manage'),
+                      style: linkStyle.copyWith(color: Colors.grey.shade600),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTeamModeSection(L10n t, {bool dense = false}) {
     if (_registeredPlayers.length < 2) return const SizedBox.shrink();
     return Column(
@@ -1291,6 +1416,30 @@ class _SetupScreenState extends State<SetupScreen> {
   /// 2026-12-07)。プレイヤー名とは別に持つ (混ぜるとプレイヤーの候補に
   /// チーム名が出る)。
   List<PlayerNameHistoryEntry> _teamNameHistory = <PlayerNameHistoryEntry>[];
+
+  /// いつものプレイヤー。**自分で登録した顔ぶれ** (ユーザ要望 2026-12-07)。
+  ///
+  /// 履歴 ([_nameHistory]) とは別物。履歴は打った名前を自動で覚えたもので
+  /// 増え続ける。こちらは手で足したものだけなので、**1 人でも登録して
+  /// あれば、そちらを優先して履歴の自動表示はやめる**。
+  List<String> _regularPlayers = <String>[];
+
+  Future<void> _loadRegularPlayers() async {
+    final prefs = await SharedPreferences.getInstance();
+    final loaded = decodeRegularPlayers(
+      prefs.getStringList(kRegularPlayersPrefsKey),
+    );
+    if (!mounted) return;
+    setState(() => _regularPlayers = loaded);
+  }
+
+  Future<void> _saveRegularPlayers(List<String> next) async {
+    if (!mounted) return;
+    setState(() => _regularPlayers = next);
+    _entryDialogSetState?.call(() {});
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(kRegularPlayersPrefsKey, next);
+  }
 
   Future<void> _loadTeamNameHistory() async {
     final prefs = await SharedPreferences.getInstance();
@@ -1535,6 +1684,9 @@ class _SetupScreenState extends State<SetupScreen> {
                                 ],
                               ),
                           ],
+                          // **いつものプレイヤーはここ**
+                          // (ユーザ要望 2026-12-07: 追加済みの下)。
+                          _buildRegularPlayersSection(t),
                         ],
                       ),
                     ),
@@ -9606,6 +9758,311 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                 for (final c in _controllers) c.text.trim(),
               ]),
           child: Text(t.get('start_game')),
+        ),
+      ],
+    );
+  }
+}
+
+/// いつものプレイヤーの管理画面 (ユーザ要望 2026-12-07)。
+///
+/// 追加・名前の変更・削除ができる。**追加のときは、プレイヤーを足すときと
+/// 同じ候補**を出す (打った名前の履歴から)。
+///
+/// **StatefulWidget にしてある。** 入力欄の controller を呼び元で持つと、
+/// 閉じるアニメーションの途中で dispose 済みのものが使われる
+/// (チーム名のダイアログで踏んだのと同じ)。
+class _RegularPlayersDialog extends StatefulWidget {
+  final List<String> initial;
+  final List<PlayerNameHistoryEntry> history;
+
+  /// 変えるたびに呼ぶ。**その場で保存する** (閉じ忘れても消えない)。
+  final Future<void> Function(List<String>) onChanged;
+
+  const _RegularPlayersDialog({
+    required this.initial,
+    required this.history,
+    required this.onChanged,
+  });
+
+  @override
+  State<_RegularPlayersDialog> createState() => _RegularPlayersDialogState();
+}
+
+class _RegularPlayersDialogState extends State<_RegularPlayersDialog> {
+  late List<String> _names;
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _names = List<String>.from(widget.initial);
+    _focusNode.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _apply(List<String> next) {
+    if (identical(next, _names)) return;
+    setState(() => _names = next);
+    widget.onChanged(next);
+  }
+
+  void _addTyped() {
+    final name = _controller.text.trim();
+    if (name.isEmpty) return;
+    if (name.length > kRegularPlayerNameMaxLength) return;
+    _apply(addRegularPlayer(_names, name));
+    _controller.clear();
+    setState(() {});
+  }
+
+  /// 入力中に出す候補。**もう登録してある人は出さない。**
+  List<PlayerNameHistoryEntry> _suggestions() {
+    if (!_focusNode.hasFocus) return const <PlayerNameHistoryEntry>[];
+    return suggestPlayerNames(
+      widget.history,
+      input: _controller.text,
+      excludeNames: _names.toSet(),
+      limit: 5,
+    );
+  }
+
+  Future<void> _rename(String from) async {
+    final t = L10n.of(context);
+    final next = await showDialog<String>(
+      context: context,
+      builder:
+          (ctx) =>
+              _SingleNameDialog(title: t.get('regular_rename'), initial: from),
+    );
+    if (next == null || !mounted) return;
+    _apply(renameRegularPlayer(_names, from, next));
+  }
+
+  Future<void> _remove(String name) async {
+    final t = L10n.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            content: Text(
+              t.get('regular_delete_confirm', args: {'name': name}),
+            ),
+            actions: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(t.get('cancel')),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(t.get('regular_delete')),
+              ),
+            ],
+          ),
+    );
+    if (ok != true || !mounted) return;
+    _apply(removeRegularPlayer(_names, name));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final suggestions = _suggestions();
+    return AlertDialog(
+      title: Text(t.get('regular_players')),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              TextField(
+                controller: _controller,
+                focusNode: _focusNode,
+                decoration: InputDecoration(
+                  labelText: t.get('regular_add_hint'),
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                  suffixIcon: IconButton(
+                    onPressed: _addTyped,
+                    icon: const Icon(Icons.add_circle),
+                    color: Colors.blueAccent,
+                  ),
+                ),
+                maxLength: kRegularPlayerNameMaxLength,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _addTyped(),
+                buildCounter:
+                    (
+                      context, {
+                      required currentLength,
+                      required isFocused,
+                      maxLength,
+                    }) => null,
+              ),
+              if (suggestions.isNotEmpty)
+                TextFieldTapRegion(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Material(
+                      elevation: 2,
+                      borderRadius: BorderRadius.circular(6),
+                      color: Theme.of(context).cardColor,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 132),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          padding: EdgeInsets.zero,
+                          itemCount: suggestions.length,
+                          itemBuilder:
+                              (context, i) => InkWell(
+                                onTap: () {
+                                  _apply(
+                                    addRegularPlayer(
+                                      _names,
+                                      suggestions[i].name,
+                                    ),
+                                  );
+                                  _controller.clear();
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        Icons.history,
+                                        size: 14,
+                                        color: Colors.grey.shade500,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          suggestions[i].name,
+                                          style: const TextStyle(fontSize: 13),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              if (_names.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    t.get('regular_empty'),
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                )
+              else
+                for (final name in _names)
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          name,
+                          style: const TextStyle(fontSize: 14),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.edit, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: t.get('regular_rename'),
+                        onPressed: () => _rename(name),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: t.get('regular_delete'),
+                        onPressed: () => _remove(name),
+                      ),
+                    ],
+                  ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t.get('player_entry_close')),
+        ),
+      ],
+    );
+  }
+}
+
+/// 名前を 1 つ入れ直すだけのダイアログ。
+class _SingleNameDialog extends StatefulWidget {
+  final String title;
+  final String initial;
+  const _SingleNameDialog({required this.title, required this.initial});
+
+  @override
+  State<_SingleNameDialog> createState() => _SingleNameDialogState();
+}
+
+class _SingleNameDialogState extends State<_SingleNameDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+        maxLength: kRegularPlayerNameMaxLength,
+        onSubmitted: (v) => Navigator.pop(context, v),
+        buildCounter:
+            (
+              context, {
+              required currentLength,
+              required isFocused,
+              maxLength,
+            }) => null,
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(t.get('cancel')),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text(t.get('confirm')),
         ),
       ],
     );
