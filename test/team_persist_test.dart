@@ -74,12 +74,15 @@ void main() {
   setupFirebaseCoreMocks();
   setUpAll(() async => Firebase.initializeApp());
 
-  testWidgets('**1 人のときはチーム戦を出さない**', (tester) async {
+  testWidgets('**1 人でもチーム戦のチェックは出る**', (tester) async {
+    // 以前は 2 人入れるまで出していなかったが、**見当たらないと
+    // 探してしまう** (ユーザ要望 2026-12-07)。人がいないままでは
+    // 始められない (開始時に弾く)。
     await pumpWithPlayers(tester, ['A']);
-    expect(find.text('チーム戦'), findsNothing);
+    expect(find.text('チーム戦'), findsOneWidget);
   });
 
-  testWidgets('2 人以上でチーム戦が出る', (tester) async {
+  testWidgets('2 人以上でもチーム戦が出る', (tester) async {
     await pumpWithPlayers(tester, ['A', 'B']);
     expect(find.text('チーム戦'), findsOneWidget);
   });

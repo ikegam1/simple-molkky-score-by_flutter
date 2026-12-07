@@ -203,4 +203,42 @@ void main() {
 
     expect(find.text('ダイスケ'), findsOneWidget, reason: '打っても候補が出ない');
   });
+
+  testWidgets('**チーム戦のチェックは、誰もいなくても出る**', (tester) async {
+    // 2 人入れるまで出さない作りだった。**見当たらないと探してしまう**
+    // (ユーザ要望 2026-12-07)。
+    await pumpSetup(tester);
+    await openEntry(tester);
+
+    expect(inDialog(find.text('チーム戦')), findsOneWidget);
+  });
+
+  testWidgets('**チーム戦にするとシャッフルが出て、押すと組が変わりうる**', (tester) async {
+    await pumpSetup(tester);
+    await openEntry(tester);
+    for (final n in <String>['アア', 'イイ', 'ウウ', 'エエ']) {
+      await tester.enterText(find.byType(TextField).first, n);
+      await tester.tap(inDialog(find.byIcon(Icons.add_circle)));
+      await tester.pumpAndSettle();
+    }
+    // 個人戦のうちは出ない。
+    expect(inDialog(find.byIcon(Icons.shuffle)), findsNothing);
+
+    final cb = inDialog(find.byType(Checkbox)).first;
+    await tester.ensureVisible(cb);
+    await tester.pumpAndSettle();
+    await tester.tap(cb);
+    await tester.pumpAndSettle();
+
+    expect(inDialog(find.byIcon(Icons.shuffle)), findsOneWidget);
+
+    // 押しても落ちない。全員にチームが付いたまま。
+    await tester.ensureVisible(inDialog(find.byIcon(Icons.shuffle)));
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog(find.byIcon(Icons.shuffle)));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // 4 人ぶんのチーム選択 + チーム数の選択で 5 つ。
+    expect(inDialog(find.byType(DropdownButton<int>)), findsNWidgets(5));
+  });
 }
