@@ -9845,7 +9845,15 @@ class _RegularPlayersDialogState extends State<_RegularPlayersDialog> {
               _SingleNameDialog(title: t.get('regular_rename'), initial: from),
     );
     if (next == null || !mounted) return;
-    _apply(renameRegularPlayer(_names, from, next));
+    // **試合に入れられない名前を保存しない** (codex 指摘 2026-12-07)。
+    // 入力欄の `maxLength` は書記素で数えるのに対し、試合に入れるときの
+    // 判定は UTF-16 の長さなので、**絵文字だと食い違う**。長いまま
+    // 保存すると「名簿にはあるのに試合に入れられない人」ができる。
+    final trimmed = next.trim();
+    if (trimmed.isEmpty || trimmed.length > kRegularPlayerNameMaxLength) {
+      return;
+    }
+    _apply(renameRegularPlayer(_names, from, trimmed));
   }
 
   Future<void> _remove(String name) async {

@@ -119,6 +119,28 @@ void main() {
     expect(find.text('まだ登録がありません'), findsOneWidget);
   });
 
+  testWidgets('**試合に入れられない長さには改名できない**', (tester) async {
+    // 入力欄の `maxLength` は書記素で数えるが、試合に入れるときの判定は
+    // UTF-16 の長さ。**絵文字だと食い違う** (codex 指摘 2026-12-07)。
+    // 長いまま保存すると「名簿にはあるのに試合に入れられない人」ができる。
+    await pumpSetup(tester, regulars: <String>['マスラオ']);
+    await openEntry(tester);
+
+    await tester.tap(inDialog(find.text('追加・編集')));
+    await tester.pumpAndSettle();
+    await tester.tap(inDialog(find.byIcon(Icons.edit)));
+    await tester.pumpAndSettle();
+
+    // 絵文字 11 個 = 書記素 11 だが UTF-16 では 22。
+    await tester.enterText(find.byType(TextField).last, '🙂' * 11);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('決定'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('マスラオ'), findsWidgets, reason: '長すぎる名前で上書きされた');
+    expect(find.text('🙂' * 11), findsNothing);
+  });
+
   testWidgets('**閉じるとプレイヤー追加のダイアログに戻る**', (tester) async {
     // ユーザ要望: 管理画面を開くときは閉じてよいが、戻り先は追加ダイアログ。
     await pumpSetup(tester, regulars: <String>['マスラオ']);
