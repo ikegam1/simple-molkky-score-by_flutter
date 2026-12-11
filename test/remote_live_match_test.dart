@@ -31,6 +31,7 @@ void main() {
     expect(m.currentThrowerId, isNull);
     expect(m.ownerUid, isNull);
     expect(m.players.single.consecutiveMisses, 0);
+    expect(m.inputSeq, 0);
   });
 
   test('新しい項目を書いて読み戻せる', () {
@@ -58,12 +59,14 @@ void main() {
       currentThrowerId: 'mem1',
       currentThrowerName: 'たけうち',
       ownerUid: 'uid1',
+      inputSeq: 9,
     );
     final back = LiveMatch.fromMap(m.toMap());
     expect(back.isSetFinished, isTrue);
     expect(back.currentThrowerId, 'mem1');
     expect(back.currentThrowerName, 'たけうち');
     expect(back.ownerUid, 'uid1');
+    expect(back.inputSeq, 9);
     expect(back.players.single.consecutiveMisses, 2);
   });
 
@@ -85,6 +88,16 @@ void main() {
     expect(body, contains('_remoteHandled.add(doc.id)'));
     // 受け付けを止めている間は入れない。
     expect(body, contains('_remoteEnabled'));
+    // 入れたか捨てたかを子機に返す。
+    expect(body, contains('.ack(token, doc.id, applied: applied)'));
+  });
+
+  test('**投擲と取り消しのたびに通し番号を進める**', () {
+    final src = File('lib/main.dart').readAsStringSync();
+    final submit = src.substring(src.indexOf('void _submitThrow({'));
+    expect(submit.substring(0, 400), contains('_inputSeq++'));
+    final undo = src.substring(src.indexOf('  void _undo() {'));
+    expect(undo.substring(0, 1200), contains('_inputSeq++'));
   });
 
   test('**OBS 用のライブ表示ページはボタンを持たない** (入力用は別ページ)', () {

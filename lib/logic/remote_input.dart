@@ -51,6 +51,7 @@ class RemoteCommand {
     required this.expectedSet,
     required this.expectedTurn,
     required this.expectedPlayerIndex,
+    required this.expectedSeq,
     this.expectedThrowerId,
   });
 
@@ -66,6 +67,9 @@ class RemoteCommand {
   /// チーム戦で、次に投げるメンバーの id。個人戦では null。
   final String? expectedThrowerId;
 
+  /// 親機の入力の通し番号 ([RemoteHostState.seq])。
+  final int expectedSeq;
+
   Map<String, dynamic> toMap() => <String, dynamic>{
     'type': type.name,
     'value': value,
@@ -73,6 +77,7 @@ class RemoteCommand {
     'expectedTurn': expectedTurn,
     'expectedPlayerIndex': expectedPlayerIndex,
     'expectedThrowerId': expectedThrowerId,
+    'expectedSeq': expectedSeq,
   };
 
   /// 読めないものは null (捨てる)。
@@ -85,6 +90,8 @@ class RemoteCommand {
     final turn = map['expectedTurn'];
     final player = map['expectedPlayerIndex'];
     final thrower = map['expectedThrowerId'];
+    final seq = map['expectedSeq'];
+    if (seq is! int) return null;
     if (type == null || value is! int || set is! int || turn is! int) {
       return null;
     }
@@ -98,6 +105,7 @@ class RemoteCommand {
       expectedTurn: turn,
       expectedPlayerIndex: player,
       expectedThrowerId: thrower as String?,
+      expectedSeq: seq,
     );
   }
 }
@@ -112,6 +120,8 @@ class RemoteHostState {
     required this.isSetFinished,
     required this.isEnded,
     required this.waitingSecondDigit,
+    required this.seq,
+    this.hostDialogOpen = false,
   });
 
   final int setIndex;
@@ -128,6 +138,17 @@ class RemoteHostState {
 
   /// 親機で「1」を押して、10/11/12 になるかを待っている間。
   final bool waitingSecondDigit;
+
+  /// 親機の入力の通し番号。投擲を入れるたび・取り消すたびに 1 増える。
+  ///
+  /// **セット・ターン・番だけでは足りない。** 取り消すとそれらが元に
+  /// 戻るので、取り消す前の状態を見て押された古い入力が通ってしまう
+  /// (codex 指摘 2026-12-11)。通し番号は戻らない。
+  final int seq;
+
+  /// 親機で何かのダイアログ (投げ順の変更・設定など) が開いている。
+  /// その間に点が入ると、ダイアログの確定で記録が食い違う。
+  final bool hostDialogOpen;
 
   /// セット最初の投擲の前。ここで取り消すと親機は投げ順の変更を
   /// 出すので、子機からの取り消しは受けない。
@@ -153,10 +174,12 @@ enum RemoteDecision {
 
 RemoteDecision decideRemoteCommand(RemoteCommand cmd, RemoteHostState host) {
   if (host.isEnded || host.isSetFinished) return RemoteDecision.busy;
+  if (host.hostDialogOpen) return RemoteDecision.busy;
   // **親機で打っている途中の「1」を壊さない。** ここで入れると、待っていた
   // 1 が黙って消える (親機の入力の都合を子機が上書きしてしまう)。
   if (host.waitingSecondDigit) return RemoteDecision.busy;
-  if (cmd.expectedSet != host.setIndex ||
+  if (cmd.expectedSeq != host.seq ||
+      cmd.expectedSet != host.setIndex ||
       cmd.expectedTurn != host.turn ||
       cmd.expectedPlayerIndex != host.playerIndex ||
       cmd.expectedThrowerId != host.throwerId) {

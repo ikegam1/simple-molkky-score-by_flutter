@@ -54,6 +54,7 @@ void main() {
       createdAt: DateTime(2026, 12, 11),
       expiresAt: DateTime(2099),
       isSetFinished: isSetFinished,
+      inputSeq: 12,
     );
   }
 
@@ -75,7 +76,10 @@ void main() {
           signIn: () async {},
           watchToken: (_) => tokenCtl.stream,
           watchMatch: (_) => matchCtl.stream,
-          send: (_, cmd) async => sent.add(cmd),
+          send: (_, cmd) async {
+            sent.add(cmd);
+            return 'cmd${sent.length}';
+          },
         ),
       ),
     );
@@ -113,6 +117,7 @@ void main() {
     expect(sent.single.expectedSet, 1);
     expect(sent.single.expectedTurn, 3);
     expect(sent.single.expectedPlayerIndex, 1);
+    expect(sent.single.expectedSeq, 12);
     expect(find.text('「7点」を送っています…'), findsOneWidget);
   });
 
@@ -126,19 +131,48 @@ void main() {
     expect(sent, hasLength(1));
   });
 
-  testWidgets('親機の状態が変われば「入りました」', (tester) async {
+  testWidgets('**親機が自分の入力を入れたと返したら「入りました」**', (tester) async {
     await pump(tester);
     await feed(tester);
     await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
     await tester.pump();
     expect(sent.single.value, 0);
+    // 親機の状態が変わっただけでは「入った」と言わない
+    // (親機で手入力した分かもしれない)。
     matchCtl.add(match(current: 2));
+    await tester.pump();
+    expect(find.text('「ミス」が入りました'), findsNothing);
+    tokenCtl.add(
+      const RemoteTokenInfo(
+        liveId: 'live1234',
+        enabled: true,
+        lastCommandId: 'cmd1',
+        lastCommandApplied: true,
+      ),
+    );
     await tester.pump();
     expect(find.text('「ミス」が入りました'), findsOneWidget);
     // また押せる。
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-3')));
     await tester.pump();
     expect(sent, hasLength(2));
+  });
+
+  testWidgets('親機が捨てたと返したら「入りませんでした」', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-5')));
+    await tester.pump();
+    tokenCtl.add(
+      const RemoteTokenInfo(
+        liveId: 'live1234',
+        enabled: true,
+        lastCommandId: 'cmd1',
+        lastCommandApplied: false,
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('「5点」は入りませんでした'), findsOneWidget);
   });
 
   testWidgets('しばらく変わらなければ「入りませんでした」', (tester) async {

@@ -83,6 +83,10 @@ class LiveMatch {
   /// 古いアプリが作った文書には無い。
   final String? ownerUid;
 
+  /// 親機の入力の通し番号 (投擲・取り消しのたびに増える)。
+  /// 入力用ページはこれを添えて送る。古い文書には無いので 0。
+  final int inputSeq;
+
   const LiveMatch({
     required this.liveId,
     required this.matchId,
@@ -98,6 +102,7 @@ class LiveMatch {
     this.currentThrowerId,
     this.currentThrowerName,
     this.ownerUid,
+    this.inputSeq = 0,
   });
 
   MatchType get matchType {
@@ -139,6 +144,7 @@ class LiveMatch {
     'currentThrowerId': currentThrowerId,
     'currentThrowerName': currentThrowerName,
     if (ownerUid != null) 'ownerUid': ownerUid,
+    'inputSeq': inputSeq,
   };
 
   factory LiveMatch.fromMap(Map<String, dynamic> map) => LiveMatch(
@@ -164,5 +170,6 @@ class LiveMatch {
     currentThrowerId: map['currentThrowerId'] as String?,
     currentThrowerName: map['currentThrowerName'] as String?,
     ownerUid: map['ownerUid'] as String?,
+    inputSeq: (map['inputSeq'] as num?)?.toInt() ?? 0,
   );
 }

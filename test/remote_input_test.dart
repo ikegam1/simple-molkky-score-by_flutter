@@ -12,6 +12,7 @@ void main() {
     isSetFinished: false,
     isEnded: false,
     waitingSecondDigit: false,
+    seq: 5,
   );
 
   RemoteCommand cmd({
@@ -21,6 +22,7 @@ void main() {
     int turn = 3,
     int player = 2,
     String? thrower,
+    int seq = 5,
   }) => RemoteCommand(
     type: type,
     value: value,
@@ -28,6 +30,7 @@ void main() {
     expectedTurn: turn,
     expectedPlayerIndex: player,
     expectedThrowerId: thrower,
+    expectedSeq: seq,
   );
 
   RemoteHostState withHost({
@@ -38,6 +41,8 @@ void main() {
     bool isSetFinished = false,
     bool isEnded = false,
     bool waitingSecondDigit = false,
+    int seq = 5,
+    bool hostDialogOpen = false,
   }) => RemoteHostState(
     setIndex: setIndex,
     turn: turn,
@@ -46,6 +51,8 @@ void main() {
     isSetFinished: isSetFinished,
     isEnded: isEnded,
     waitingSecondDigit: waitingSecondDigit,
+    seq: seq,
+    hostDialogOpen: hostDialogOpen,
   );
 
   group('入れるか捨てるか', () {
@@ -61,7 +68,7 @@ void main() {
     test('**2 台で同時に押すと、先に届いた方だけ入る**', () {
       // 1 件目が入ると親機の番が進む。2 件目は古い状態を見て押したもの。
       expect(decideRemoteCommand(cmd(), host), RemoteDecision.applyScore);
-      final after = withHost(playerIndex: 3);
+      final after = withHost(playerIndex: 3, seq: 6);
       expect(decideRemoteCommand(cmd(value: 5), after), RemoteDecision.stale);
     });
 
@@ -69,8 +76,23 @@ void main() {
       final undo = cmd(type: RemoteCommandType.undo, value: 0);
       expect(decideRemoteCommand(undo, host), RemoteDecision.applyUndo);
       // 1 件目の取り消しで親機は 1 つ前の番に戻る。
-      final after = withHost(playerIndex: 1);
+      final after = withHost(playerIndex: 1, seq: 6);
       expect(decideRemoteCommand(undo, after), RemoteDecision.stale);
+    });
+
+    test('**取り消しで状態が戻っても、取り消す前に押された入力は入らない**', () {
+      // 親機: 7 点が入って番が進む (seq 5→6) → 取り消して元の番に戻る
+      // (seq 6→7)。セット・ターン・番は押した時と同じに戻るが、通し番号は
+      // 戻らないので、遅れて届いた古い入力は捨てられる (codex 指摘)。
+      final backToSameTurn = withHost(seq: 7);
+      expect(decideRemoteCommand(cmd(), backToSameTurn), RemoteDecision.stale);
+    });
+
+    test('**親機でダイアログが開いている間は受けない** (投げ順の変更など)', () {
+      expect(
+        decideRemoteCommand(cmd(), withHost(hostDialogOpen: true)),
+        RemoteDecision.busy,
+      );
     });
 
     test('セット・ターン・番のどれかが違えば捨てる', () {
@@ -134,6 +156,7 @@ void main() {
       expect(back.expectedTurn, c.expectedTurn);
       expect(back.expectedPlayerIndex, c.expectedPlayerIndex);
       expect(back.expectedThrowerId, 'm1');
+      expect(back.expectedSeq, 5);
     });
 
     test('おかしなものは捨てる', () {
@@ -144,6 +167,7 @@ void main() {
       expect(RemoteCommand.fromMap({...ok, 'value': '7'}), isNull);
       expect(RemoteCommand.fromMap({...ok, 'expectedTurn': null}), isNull);
       expect(RemoteCommand.fromMap({...ok, 'expectedThrowerId': 3}), isNull);
+      expect(RemoteCommand.fromMap({...ok}..remove('expectedSeq')), isNull);
     });
   });
 

@@ -33,7 +33,7 @@ class RemotePadPage extends StatefulWidget {
   /// 以下はテストで差し替える。省略時は Firestore を使う。
   final Stream<RemoteTokenInfo?> Function(String token)? watchToken;
   final Stream<LiveMatch?> Function(String liveId)? watchMatch;
-  final Future<void> Function(String token, RemoteCommand cmd)? send;
+  final Future<String> Function(String token, RemoteCommand cmd)? send;
 
   /// 匿名ログイン (テストで差し替える)。
   final Future<void> Function()? signIn;
@@ -60,7 +60,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
       widget.watchMatch?.call(liveId) ??
       (_liveService ??= LiveMatchService()).watchLiveMatch(liveId);
 
-  Future<void> _sendCommand(String token, RemoteCommand cmd) =>
+  Future<String> _sendCommand(String token, RemoteCommand cmd) =>
       widget.send?.call(token, cmd) ??
       (_remoteService ??= RemoteInputService()).sendCommand(token, cmd);
 
@@ -74,7 +74,9 @@ class _RemotePadPageState extends State<RemotePadPage> {
 
   RemoteSendState _send = RemoteSendState.idle;
   String? _sentLabel;
-  String? _sentKey;
+
+  /// 送った入力の ID。親機の返事 (合言葉の文書の lastCommandId) と比べる。
+  String? _sentId;
   Timer? _applyTimer;
 
   @override
@@ -103,6 +105,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
         if (!mounted) return;
         setState(() {
           _token = info;
+          _checkAck();
           if (info == null) {
             _loading = false;
             _error = 'この入力用 URL は使えません (期限切れか、URL が違います)';
@@ -127,14 +130,22 @@ class _RemotePadPageState extends State<RemotePadPage> {
     setState(() {
       _loading = false;
       _match = m;
-      // 親機の状態が変わった = 押したものが入った (または取り消された)。
-      if (_send == RemoteSendState.sending &&
-          m != null &&
-          _stateKey(m) != _sentKey) {
-        _applyTimer?.cancel();
-        _send = RemoteSendState.applied;
-      }
     });
+  }
+
+  /// 親機の返事を見る。**自分の入力の ID で判定する。** 親機の状態が
+  /// 変わっただけでは、親機で手入力した分かもしれない (codex 指摘)。
+  void _checkAck() {
+    final t = _token;
+    if (_send != RemoteSendState.sending || t == null || _sentId == null) {
+      return;
+    }
+    if (t.lastCommandId != _sentId) return;
+    _applyTimer?.cancel();
+    _send =
+        (t.lastCommandApplied ?? false)
+            ? RemoteSendState.applied
+            : RemoteSendState.notApplied;
   }
 
   @override
@@ -144,11 +155,6 @@ class _RemotePadPageState extends State<RemotePadPage> {
     _applyTimer?.cancel();
     super.dispose();
   }
-
-  static String _stateKey(LiveMatch m) =>
-      '${m.currentSetIndex}/${m.currentTurnInSet}/${m.currentPlayerIndex}/'
-      '${m.currentThrowerId}/${m.isSetFinished}/${m.isEnded}/'
-      '${m.players.map((p) => p.currentScore).join(',')}';
 
   /// いまボタンを押せるか。押せないときは理由を返す。
   String? _blockedReason() {
@@ -174,10 +180,11 @@ class _RemotePadPageState extends State<RemotePadPage> {
       expectedTurn: m.currentTurnInSet,
       expectedPlayerIndex: m.currentPlayerIndex,
       expectedThrowerId: m.currentThrowerId,
+      expectedSeq: m.inputSeq,
     );
     setState(() {
       _send = RemoteSendState.sending;
-      _sentKey = _stateKey(m);
+      _sentId = null;
       _sentLabel =
           type == RemoteCommandType.undo
               ? '取り消し'
@@ -189,7 +196,13 @@ class _RemotePadPageState extends State<RemotePadPage> {
       setState(() => _send = RemoteSendState.notApplied);
     });
     try {
-      await _sendCommand(widget.token, cmd);
+      final id = await _sendCommand(widget.token, cmd);
+      if (!mounted) return;
+      setState(() {
+        _sentId = id;
+        // 返事が ID より先に届いていることもある。
+        _checkAck();
+      });
     } catch (_) {
       _applyTimer?.cancel();
       if (!mounted) return;
@@ -488,7 +501,7 @@ class _StatusBar extends StatelessWidget {
         c.successInk,
       ),
       RemoteSendState.notApplied => (
-        '「$label」は入りませんでした。親機の画面を確認してください',
+        '「$label」は入りませんでした。ほかの入力が先に入ったか、親機で操作中です',
         c.dangerSoft,
         c.dangerInk,
       ),

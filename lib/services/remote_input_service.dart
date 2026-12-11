@@ -56,6 +56,18 @@ class RemoteInputService {
   Future<void> deleteCommand(String token, String id) =>
       _commands(token).doc(id).delete();
 
+  /// 入力を入れたか捨てたかを子機に返す (親機)。
+  ///
+  /// 子機は入力を読めない (ルールで持ち主だけ) ので、合言葉の文書に
+  /// 最後に処理した入力の ID と結果を書く。子機は自分の ID と比べる。
+  /// **親機の状態が変わったことだけで「入った」と言わない** ため
+  /// (親機で手入力しても状態は変わる。codex 指摘 2026-12-11)。
+  Future<void> ack(String token, String commandId, {required bool applied}) =>
+      _doc(token).update(<String, dynamic>{
+        'lastCommandId': commandId,
+        'lastCommandApplied': applied,
+      });
+
   /// 合言葉の中身を見る (子機)。無ければ null。
   Stream<RemoteTokenInfo?> watchToken(String token) {
     return _doc(token).snapshots().map((snap) {
@@ -67,17 +79,20 @@ class RemoteInputService {
         liveId: liveId,
         enabled: (data['enabled'] as bool?) ?? false,
         expiresAt: (data['expiresAt'] as Timestamp?)?.toDate(),
+        lastCommandId: data['lastCommandId'] as String?,
+        lastCommandApplied: data['lastCommandApplied'] as bool?,
       );
     });
   }
 
-  /// ボタンが押されたことを伝える (子機)。
-  Future<void> sendCommand(String token, RemoteCommand cmd) {
-    return _commands(token).add(<String, dynamic>{
+  /// ボタンが押されたことを伝える (子機)。送った入力の ID を返す。
+  Future<String> sendCommand(String token, RemoteCommand cmd) async {
+    final ref = await _commands(token).add(<String, dynamic>{
       ...cmd.toMap(),
       // 並べ替えに使う。子機の時計はずれているかもしれないのでサーバの時刻。
       'createdAt': FieldValue.serverTimestamp(),
     });
+    return ref.id;
   }
 }
 
@@ -86,11 +101,17 @@ class RemoteTokenInfo {
     required this.liveId,
     required this.enabled,
     this.expiresAt,
+    this.lastCommandId,
+    this.lastCommandApplied,
   });
 
   final String liveId;
   final bool enabled;
   final DateTime? expiresAt;
+
+  /// 親機が最後に処理した入力の ID と、入れたか (true) 捨てたか (false)。
+  final String? lastCommandId;
+  final bool? lastCommandApplied;
 
   bool get isExpired =>
       expiresAt != null && expiresAt!.isBefore(DateTime.now());

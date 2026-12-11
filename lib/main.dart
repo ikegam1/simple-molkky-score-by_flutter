@@ -3451,6 +3451,13 @@ class _GameScreenState extends State<GameScreen>
   /// 処理した入力の文書 ID。消し終わる前にもう一度届いても二重に入れない。
   final Set<String> _remoteHandled = <String>{};
 
+  /// 入力の通し番号。投擲を入れるたび・取り消すたびに増やす。子機は
+  /// これを添えて送り、親機は合わないものを捨てる ([RemoteHostState.seq])。
+  int _inputSeq = 0;
+
+  /// 入力用 URL の期限。
+  DateTime? _remoteExpiresAt;
+
   /// ライブ表示に最後に送った状態。変わったら送り直す (セットの確定待ち
   /// など、個別に同期を呼んでいない変化も子機に届けるため)。
   String? _lastLiveKey;
@@ -3952,6 +3959,7 @@ class _GameScreenState extends State<GameScreen>
     // 決着する入力だった場合に取り消せるよう、投げる前の状態を控えておく。
     final throwRollback = _captureThrowRollback();
     if (isSetFinished) return;
+    _inputSeq++;
     // 2 桁入力の待ちが残ったままだと、この投擲でターンが進んだ後に 1 が
     // 確定し、**次のプレイヤーの得点になってしまう**。キー以外の入力
     // (ミス・アノテーション・ピンのタップ) から来た場合もここを通るので、
@@ -4815,6 +4823,7 @@ class _GameScreenState extends State<GameScreen>
             isEnded: isEnded,
             isSetFinished: isSetFinished,
             ownerUid: FirebaseAuth.instance.currentUser?.uid,
+            inputSeq: _inputSeq,
           )
           .catchError((_) {}),
     );
@@ -4840,9 +4849,16 @@ class _GameScreenState extends State<GameScreen>
   void _syncLiveIfChanged() {
     if (_liveId == null) return;
     final players = widget.match.players;
+    final current =
+        currentPlayerIndex >= 0 && currentPlayerIndex < players.length
+            ? players[currentPlayerIndex]
+            : null;
+    // 投擲者 (チーム戦) と通し番号も入れる。点や席が変わらない並べ替え
+    // でも子機に届くように (codex 指摘 2026-12-11)。
     final key =
         '${widget.match.currentSetIndex}/$currentTurnInSet/'
-        '$currentPlayerIndex/$isSetFinished/'
+        '$currentPlayerIndex/$isSetFinished/$_inputSeq/'
+        '${current?.currentThrower?.id}/${widget.match.isMatchOver}/'
         '${players.map((p) => '${p.currentScore}:${p.consecutiveMisses}').join(',')}';
     if (key == _lastLiveKey) return;
     _lastLiveKey = key;
@@ -4867,6 +4883,9 @@ class _GameScreenState extends State<GameScreen>
       isSetFinished: isSetFinished,
       isEnded: widget.match.isMatchOver,
       waitingSecondDigit: _pendingOneTimer != null,
+      seq: _inputSeq,
+      // 親機の上にダイアログ (投げ順の変更・設定など) が開いている。
+      hostDialogOpen: !(ModalRoute.of(context)?.isCurrent ?? true),
     );
   }
 
@@ -4877,12 +4896,14 @@ class _GameScreenState extends State<GameScreen>
     if (!mounted || token == null) return;
     for (final doc in docs) {
       if (!_remoteHandled.add(doc.id)) continue;
+      var applied = false;
       // 受け付けを止めている間に届いたものは入れない。
       final cmd = _remoteEnabled ? RemoteCommand.fromMap(doc.data()) : null;
       if (cmd != null) {
         // **状態はその都度読み直す。** 1 件入れるとターンが進むので、
         // 同時に届いた 2 件目は「古い」として捨てられる。
-        switch (decideRemoteCommand(cmd, _remoteHostState())) {
+        final decision = decideRemoteCommand(cmd, _remoteHostState());
+        switch (decision) {
           case RemoteDecision.applyScore:
             _submitScoreKey(cmd.value);
           case RemoteDecision.applyUndo:
@@ -4892,30 +4913,45 @@ class _GameScreenState extends State<GameScreen>
           case RemoteDecision.nothingToUndo:
             break;
         }
+        applied =
+            decision == RemoteDecision.applyScore ||
+            decision == RemoteDecision.applyUndo;
       }
+      // 子機に結果を返す (入れた / 捨てた)。
+      unawaited(
+        _remoteService.ack(token, doc.id, applied: applied).catchError((_) {}),
+      );
       unawaited(_remoteService.deleteCommand(token, doc.id).catchError((_) {}));
     }
   }
 
   Future<void> _onRemoteButtonTap() async {
-    if (_remoteToken != null) {
+    final expires = _remoteExpiresAt;
+    if (_remoteToken != null &&
+        expires != null &&
+        expires.isAfter(DateTime.now())) {
       _showRemoteDialog();
       return;
     }
+    // 期限が切れていたら作り直す (古い URL は使えない)。
+    await _remoteSub?.cancel();
+    _remoteSub = null;
     setState(() => _remoteIssuing = true);
     try {
       final liveId = _liveId ?? await _issueLiveId();
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) throw StateError('ログインできませんでした');
+      final expiresAt = DateTime.now().add(const Duration(hours: 24));
       final token = await _remoteService.issueToken(
         liveId: liveId,
         ownerUid: uid,
-        expiresAt: DateTime.now().add(const Duration(hours: 24)),
+        expiresAt: expiresAt,
       );
       if (!mounted) return;
       setState(() {
         _liveId = liveId;
         _remoteToken = token;
+        _remoteExpiresAt = expiresAt;
         _remoteEnabled = true;
       });
       _syncLiveMatch();
@@ -5462,6 +5498,7 @@ class _GameScreenState extends State<GameScreen>
       _showOrderChangeForCurrentSet();
       return;
     }
+    _inputSeq++;
     setState(() {
       // **直前に投げた人を探す。** 失格して投げていない人は飛ばし、
       // 先頭より前に戻ったら前のターンへ (lib/logic/turn_order.dart)。
