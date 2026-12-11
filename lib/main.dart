@@ -3992,6 +3992,13 @@ class _GameScreenState extends State<GameScreen>
         int hyakinPoints = player.scoreHistory.last;
         player.matchScoreHistory.add(hyakinPoints);
         turnInProgressScores[player.id] = hyakinPoints;
+        // アノテーション記録 (通常の分岐と同じ。スコアが 0 なら記録しない)。
+        // **以前は 100 均の 2 セット目だけ記録していなかった** (親機で
+        // 付けても子機から付けても、印が消えていた)。
+        if (_throwAnnotation != 0 && hyakinPoints != 0) {
+          _turnAnnotations[player.id] = _throwAnnotation;
+        }
+        _throwAnnotation = 0;
 
         // Survivor logic for hyakin Set 2
         final survivors2 =
