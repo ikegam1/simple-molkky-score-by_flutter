@@ -65,6 +65,20 @@ void main() {
       }
     });
 
+    test('${entry.key}: 星の中の数字が読める', () {
+      expect(contrast(FixedColors.onStar, c.gold), greaterThanOrEqualTo(4.5));
+    });
+
+    // スコア表は現在ターンの行を背景色だけで示すので、ほかの行
+    // (面・合計の列) と明るさで見分けられること (codex 指摘)。
+    test('${entry.key}: 現在ターンの行がほかの行と見分けられる', () {
+      expect(contrast(c.turnHighlight, c.surface), greaterThanOrEqualTo(1.2));
+      expect(
+        contrast(c.turnHighlight, c.totalColumn),
+        greaterThanOrEqualTo(1.15),
+      );
+    });
+
     test('${entry.key}: 操作の枠や印が見分けられる (3:1 以上)', () {
       expect(contrast(c.accentBorder, c.surface), greaterThanOrEqualTo(3));
       expect(contrast(c.danger, c.surface), greaterThanOrEqualTo(3));

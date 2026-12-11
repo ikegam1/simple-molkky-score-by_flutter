@@ -230,9 +230,9 @@ class AppColors extends ThemeExtension<AppColors> {
     keyPressed: Color(0xFFDCE9FB),
     keyPressedBorder: Color(0xFF2F7DF6),
     keyPressedInk: Color(0xFF0E3A75),
-    turnHighlight: Color(0xFFEEF4FD),
+    turnHighlight: Color(0xFFD3E3FA),
     turnHighlightBorder: Color(0xFF2F7DF6),
-    totalColumn: Color(0xFFEBF1F9),
+    totalColumn: Color(0xFFF1F5FA),
     scrim: Color(0x8A000000),
     shadow: Color(0x1A0F1E33),
     video: Color(0xFF000000),
@@ -284,7 +284,7 @@ class AppColors extends ThemeExtension<AppColors> {
     keyPressed: Color(0xFF1D3A63),
     keyPressedBorder: Color(0xFF5B9BF5),
     keyPressedInk: Color(0xFFD6E6FF),
-    turnHighlight: Color(0xFF12223A),
+    turnHighlight: Color(0xFF1C3558),
     turnHighlightBorder: Color(0xFF5B9BF5),
     totalColumn: Color(0xFF162030),
     scrim: Color(0xA6000000),
@@ -409,6 +409,7 @@ abstract final class FixedColors {
   static const Color scoreboardInk = Color(0xFFFFFFFF);
 
   // ── 星の中の数字 (金色の星の上) ───────────────────────────
-  static const Color onStar = Color(0xFFFFFFFF);
-  static const Color starShadow = Color(0x8A000000);
+  // 白だと金色の星の上で読めない (ライト 2.4:1・ダーク 1.6:1, codex 指摘)。
+  static const Color onStar = Color(0xFF2B1D00);
+  static const Color starShadow = Color(0x00000000);
 }

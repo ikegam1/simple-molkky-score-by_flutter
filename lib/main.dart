@@ -1264,7 +1264,7 @@ class _SetupScreenState extends State<SetupScreen> {
     );
     final doneStyle = TextStyle(
       fontSize: 13,
-      color: context.colors.borderStrong,
+      color: context.colors.inkMuted,
       decoration: TextDecoration.lineThrough,
       decorationColor: context.colors.border,
     );
@@ -7474,7 +7474,7 @@ class _GameScreenState extends State<GameScreen>
                           text: TextSpan(
                             style: TextStyle(
                               fontSize: headerNameSize,
-                              fontWeight: FontWeight.bold,
+                              fontWeight: AppWeight.regular,
                               color: context.colors.inkMuted,
                             ),
                             children: [
@@ -7483,8 +7483,19 @@ class _GameScreenState extends State<GameScreen>
                                 TextSpan(
                                   text: p.members[mi].name,
                                   style:
+                                      // **色だけに頼らない。** ダークでは青と
+                                      // 灰の明るさが近く、色だけだと次の
+                                      // 投擲者が見分けにくい (codex 指摘)。
+                                      // 太字と下線も付ける。
                                       p.members[mi].id == p.currentThrower?.id
-                                          ? TextStyle(color: colNameColor)
+                                          ? TextStyle(
+                                            color: colNameColor,
+                                            fontWeight: AppWeight.bold,
+                                            decoration:
+                                                TextDecoration.underline,
+                                            decorationColor: colNameColor,
+                                            decorationThickness: 2,
+                                          )
                                           : null,
                                 ),
                               ],
