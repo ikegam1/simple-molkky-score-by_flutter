@@ -9,6 +9,8 @@ import '../logic/match_stats.dart';
 import '../logic/result_image_scale.dart';
 import '../logic/player_stats.dart';
 import '../models/game_models.dart';
+import '../ui/app_colors.dart';
+import '../ui/app_theme.dart';
 import '../utils/image_downloader.dart';
 import '../utils/photo_permission.dart';
 
@@ -56,74 +58,89 @@ class MatchResultCard extends StatelessWidget {
       return b.totalMatchScore.compareTo(a.totalMatchScore);
     });
 
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ── ヘッダー ──
-          const Text(
-            'Easy Molkky Score',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-              color: Colors.blueAccent,
-            ),
-            textAlign: TextAlign.center,
+    // **結果画像は常にライトで描く。** 画面がダークでも、保存する PNG と
+    // その下見は白地に黒字のまま (ダークの文字色を継承すると白地に白字になる)。
+    return Theme(
+      data: AppTheme.light,
+      child: DefaultTextStyle(
+        style: TextStyle(
+          fontFamily: 'NotoSansJP',
+          color: AppColors.light.ink,
+          fontSize: 14,
+        ),
+        child: Container(
+          color: Colors.white,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // ── ヘッダー ──
+              const Text(
+                'Easy Molkky Score',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.blueAccent,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '${DateFormat('yyyy/MM/dd HH:mm').format(playedAt ?? DateTime.now())}　$matchTypeName',
+                style: const TextStyle(fontSize: 10, color: Colors.grey),
+                textAlign: TextAlign.center,
+              ),
+              const Divider(height: 14),
+
+              // ── 勝者 / 引き分け ──
+              Text(
+                isMatchDraw ? '🤝 引き分け' : '🏆 $winnerName',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+
+              // ── サマリーテーブル ──
+              _SummaryTable(players: sorted),
+              const SizedBox(height: 10),
+
+              // ── 成績サマリー ──
+              _StatsTable(players: sorted, sets: sets, isHyakin: isHyakin),
+              const SizedBox(height: 16),
+
+              // ── 個人別 (チーム戦のときだけ) ──
+              if (players.any((p) => p.isTeam)) ...[
+                const Text(
+                  '個人別',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                _PlayerStatsTable(
+                  stats: buildPlayerStats(players: players, sets: sets),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // ── セット詳細 ──
+              for (final set in sets) ...[
+                _SetDetailSection(set: set, players: players),
+                const SizedBox(height: 12),
+              ],
+
+              // ── フッター ──
+              const Divider(height: 14),
+              Text(
+                'Easy Molkky Score  $_kAppUrl',
+                style: const TextStyle(fontSize: 9, color: Colors.grey),
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            '${DateFormat('yyyy/MM/dd HH:mm').format(playedAt ?? DateTime.now())}　$matchTypeName',
-            style: const TextStyle(fontSize: 10, color: Colors.grey),
-            textAlign: TextAlign.center,
-          ),
-          const Divider(height: 14),
-
-          // ── 勝者 / 引き分け ──
-          Text(
-            isMatchDraw ? '🤝 引き分け' : '🏆 $winnerName',
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 10),
-
-          // ── サマリーテーブル ──
-          _SummaryTable(players: sorted),
-          const SizedBox(height: 10),
-
-          // ── 成績サマリー ──
-          _StatsTable(players: sorted, sets: sets, isHyakin: isHyakin),
-          const SizedBox(height: 16),
-
-          // ── 個人別 (チーム戦のときだけ) ──
-          if (players.any((p) => p.isTeam)) ...[
-            const Text(
-              '個人別',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            _PlayerStatsTable(
-              stats: buildPlayerStats(players: players, sets: sets),
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // ── セット詳細 ──
-          for (final set in sets) ...[
-            _SetDetailSection(set: set, players: players),
-            const SizedBox(height: 12),
-          ],
-
-          // ── フッター ──
-          const Divider(height: 14),
-          Text(
-            'Easy Molkky Score  $_kAppUrl',
-            style: const TextStyle(fontSize: 9, color: Colors.grey),
-            textAlign: TextAlign.center,
-          ),
-        ],
+        ),
       ),
     );
   }

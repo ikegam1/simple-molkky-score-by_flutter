@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:simple_molkky_score/main.dart';
+import 'package:simple_molkky_score/ui/app_colors.dart';
 
 Future<void> pumpWithPlayers(WidgetTester tester, List<String> names) async {
   // **明示的に「切」で始める。** 前のテストの保存 (非同期) が遅れて
@@ -136,7 +137,8 @@ void main() {
             .map((e) => e.style?.color)
             .toList();
     expect(
-      styles.any((c) => c == Colors.grey),
+      // 選べない項目は控えめな文字色 (デザインシステムの inkMuted)。
+      styles.any((c) => c == AppColors.light.inkMuted),
       isTrue,
       reason: 'チーム戦なのに自己ターンが選べる',
     );
