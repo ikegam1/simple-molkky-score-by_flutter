@@ -250,6 +250,60 @@ void main() {
     });
   }
 
+  testWidgets('**押したあとで親機の番が進んでも、押したときの人として送る**', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-8')));
+    await tester.pump(const Duration(milliseconds: 100));
+    // 待っているあいだに親機で次の人へ進んだ。
+    matchCtl.add(match(current: 2));
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent.single.expectedPlayerIndex, 1, reason: '押したときは Bob の番');
+  });
+
+  testWidgets('1 回目を待っているあいだ、ミス・取り消し・別の番号は受けない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-8')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.tap(find.byKey(const ValueKey<String>('remote-undo')));
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-3')));
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent, hasLength(1));
+    expect(sent.single.value, 8);
+    expect(sent.single.annotation, 0);
+  });
+
+  testWidgets('長押しが途中で止まるとピッカーを消し、何も送らない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    final key = find.byKey(const ValueKey<String>('remote-key-6'));
+    final g = await tester.startGesture(tester.getCenter(key));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('ガシャ狙い通り'), findsOneWidget);
+    await g.cancel();
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('ガシャ狙い通り'), findsNothing);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('長押し中に親機が受け付けを止めたら、ピッカーは残らない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    final key = find.byKey(const ValueKey<String>('remote-key-6'));
+    final g = await tester.startGesture(tester.getCenter(key));
+    await tester.pump(const Duration(milliseconds: 600));
+    tokenCtl.add(const RemoteTokenInfo(liveId: 'live1234', enabled: false));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('ガシャ狙い通り'), findsNothing);
+    await g.up();
+    await tester.pump();
+    expect(sent, isEmpty);
+  });
+
   testWidgets('ミスは待たずに送り、印は付かない', (tester) async {
     await pump(tester);
     await feed(tester);

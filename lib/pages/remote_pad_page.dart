@@ -97,6 +97,15 @@ class _RemotePadPageState extends State<RemotePadPage> {
   int? _tapNum;
   Timer? _tapTimer;
 
+  /// **押し始めたときに見えていた試合の状態。** 送るときの照合はこれで
+  /// 作る。待っている間 (0.3 秒・長押し中) に親機の番が進んでも、押した
+  /// ときの人の投擲として送る。進んでいれば親機が「古い」として捨てる
+  /// (codex 指摘 2026-12-12: 送る時点の状態で作ると次の人に入っていた)。
+  LiveMatch? _pressedMatch;
+
+  /// 長押しのピッカーを出しているキー。ほかのキーの長押しは受けない。
+  int? _pickerKeyNum;
+
   /// 長押しのフリックで選んでいる印 (ピッカーの表示用)。
   final ValueNotifier<int> _flickAnnotation = ValueNotifier<int>(0);
   OverlayEntry? _picker;
@@ -197,34 +206,50 @@ class _RemotePadPageState extends State<RemotePadPage> {
   /// 点数ボタンを押した。**0.3 秒待ってから送る。** その間に同じ番号を
   /// もう一度押したら「◯ 狙い通り」を付けて 1 回だけ送る (親機と同じ操作)。
   void _onKeyTap(int n) {
-    if (_tapNum == n && (_tapTimer?.isActive ?? false)) {
-      _tapTimer!.cancel();
-      _tapNum = null;
-      _press(RemoteCommandType.score, n, annotation: 1);
+    if (_tapNum != null && (_tapTimer?.isActive ?? false)) {
+      // 同じ番号なら ◯ 狙い通り。**違う番号は受けない** (先に押した方を
+      // 待っているあいだに順番が入れ替わらないように)。
+      if (_tapNum == n) {
+        _tapTimer!.cancel();
+        _tapNum = null;
+        _press(
+          RemoteCommandType.score,
+          n,
+          annotation: 1,
+          snapshot: _pressedMatch,
+        );
+      }
       return;
     }
-    // 別の番号を待っていたら、それを先に送る (今回の分は送信中で押せない)。
-    if (_tapTimer?.isActive ?? false) {
-      _tapTimer!.cancel();
-      final waiting = _tapNum!;
-      _tapNum = null;
-      _press(RemoteCommandType.score, waiting);
-      return;
-    }
+    if (_pickerKeyNum != null) return;
     _tapNum = n;
+    _pressedMatch = _match;
     _tapTimer = Timer(kRemoteDoubleTapWindow, () {
       final waiting = _tapNum;
       _tapNum = null;
       if (waiting != null && mounted) {
-        _press(RemoteCommandType.score, waiting);
+        _press(RemoteCommandType.score, waiting, snapshot: _pressedMatch);
       }
     });
+    setState(() {});
+  }
+
+  /// 1 回目の点数を待っているあいだ。ミス・取り消し・ほかの番号は受けない。
+  bool get _waitingSecondTap => _tapTimer?.isActive ?? false;
+
+  void _dismissPicker() {
+    _picker?.remove();
+    _picker = null;
+    _pickerKeyNum = null;
+    _flickAnnotation.value = 0;
   }
 
   /// 長押しを始めた。指の周りに印のピッカーを出す。
   void _onKeyLongPressStart(int n, Offset globalPos) {
-    _tapTimer?.cancel();
-    _tapNum = null;
+    // 1 回目を待っている・別のキーを長押ししているときは受けない。
+    if (_waitingSecondTap || _pickerKeyNum != null) return;
+    _pressedMatch = _match;
+    _pickerKeyNum = n;
     _flickAnnotation.value = 0;
     _picker?.remove();
     _picker = OverlayEntry(
@@ -234,25 +259,37 @@ class _RemotePadPageState extends State<RemotePadPage> {
     Overlay.of(context).insert(_picker!);
   }
 
-  void _onKeyLongPressMove(Offset fromOrigin) {
+  void _onKeyLongPressMove(int n, Offset fromOrigin) {
+    if (_pickerKeyNum != n) return;
     _flickAnnotation.value = annotationFromFlick(fromOrigin.dx, fromOrigin.dy);
+  }
+
+  /// 長押しが途中で切れた (指が外れた・ボタンが止まった)。何も送らない。
+  void _onKeyLongPressCancel(int n) {
+    if (_pickerKeyNum == n) _dismissPicker();
   }
 
   /// 指を離した。選んだ印を付けて送る (動かしていなければ印なし)。
   void _onKeyLongPressEnd(int n) {
+    // ピッカーを出したキーだけ。2 本指で別のキーの印が付かないように。
+    if (_pickerKeyNum != n) return;
     final ann = _flickAnnotation.value;
-    _picker?.remove();
-    _picker = null;
-    _flickAnnotation.value = 0;
-    _press(RemoteCommandType.score, n, annotation: ann);
+    _dismissPicker();
+    _press(
+      RemoteCommandType.score,
+      n,
+      annotation: ann,
+      snapshot: _pressedMatch,
+    );
   }
 
   Future<void> _press(
     RemoteCommandType type,
     int value, {
     int annotation = 0,
+    LiveMatch? snapshot,
   }) async {
-    final m = _match;
+    final m = snapshot ?? _match;
     if (m == null || _blockedReason() != null) return;
     if (_send == RemoteSendState.sending) return;
     final cmd = RemoteCommand(
@@ -328,6 +365,12 @@ class _RemotePadPageState extends State<RemotePadPage> {
     }
     final blocked = _blockedReason();
     final canPress = blocked == null && _send != RemoteSendState.sending;
+    // ボタンが止まると長押しの終わりが届かない。ピッカーを残さない。
+    if (!canPress && _picker != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _dismissPicker();
+      });
+    }
     final current =
         m.currentPlayerIndex >= 0 && m.currentPlayerIndex < m.players.length
             ? m.players[m.currentPlayerIndex]
@@ -420,9 +463,16 @@ class _RemotePadPageState extends State<RemotePadPage> {
                 onKeyTap: _onKeyTap,
                 onKeyLongPressStart: _onKeyLongPressStart,
                 onKeyLongPressMove: _onKeyLongPressMove,
+                onKeyLongPressCancel: _onKeyLongPressCancel,
                 onKeyLongPressEnd: _onKeyLongPressEnd,
-                onMiss: () => _press(RemoteCommandType.score, 0),
-                onUndo: () => _press(RemoteCommandType.undo, 0),
+                onMiss: () {
+                  if (_waitingSecondTap || _pickerKeyNum != null) return;
+                  _press(RemoteCommandType.score, 0);
+                },
+                onUndo: () {
+                  if (_waitingSecondTap || _pickerKeyNum != null) return;
+                  _press(RemoteCommandType.undo, 0);
+                },
               ),
             ),
           ],
@@ -619,6 +669,7 @@ class _Keypad extends StatelessWidget {
     required this.onKeyTap,
     required this.onKeyLongPressStart,
     required this.onKeyLongPressMove,
+    required this.onKeyLongPressCancel,
     required this.onKeyLongPressEnd,
     required this.onMiss,
     required this.onUndo,
@@ -627,7 +678,8 @@ class _Keypad extends StatelessWidget {
   final bool enabled;
   final void Function(int) onKeyTap;
   final void Function(int, Offset) onKeyLongPressStart;
-  final void Function(Offset) onKeyLongPressMove;
+  final void Function(int, Offset) onKeyLongPressMove;
+  final void Function(int) onKeyLongPressCancel;
   final void Function(int) onKeyLongPressEnd;
   final VoidCallback onMiss;
   final VoidCallback onUndo;
@@ -643,7 +695,8 @@ class _Keypad extends StatelessWidget {
           onLongPressStart:
               enabled ? (d) => onKeyLongPressStart(n, d.globalPosition) : null,
           onLongPressMoveUpdate:
-              enabled ? (d) => onKeyLongPressMove(d.offsetFromOrigin) : null,
+              enabled ? (d) => onKeyLongPressMove(n, d.offsetFromOrigin) : null,
+          onLongPressCancel: enabled ? () => onKeyLongPressCancel(n) : null,
           onLongPressEnd: enabled ? (_) => onKeyLongPressEnd(n) : null,
           child: SizedBox(
             height: keyHeight,
