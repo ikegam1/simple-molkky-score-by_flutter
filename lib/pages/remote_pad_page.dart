@@ -49,6 +49,12 @@ class RemotePadPage extends StatefulWidget {
 /// 送った入力の行方。
 enum RemoteSendState { idle, sending, applied, notApplied }
 
+/// 同じ番号をもう一度押すと「◯ 狙い通り」になる間 (親機と同じ 0.3 秒)。
+///
+/// 子機では 1 回目を**この間だけ待ってから送る。** 親機のように「送った
+/// あとで印を付け直す」と、送信中は次を押せない子機では 2 回目が届かない。
+const Duration kRemoteDoubleTapWindow = Duration(milliseconds: 300);
+
 /// 押してから、親機の状態が変わるのを待つ時間。過ぎたら「入りませんでした」。
 const Duration kRemoteApplyTimeout = Duration(seconds: 8);
 
@@ -86,6 +92,23 @@ class _RemotePadPageState extends State<RemotePadPage> {
   /// 送った入力の ID。親機の返事 (合言葉の文書の lastCommandId) と比べる。
   String? _sentId;
   Timer? _applyTimer;
+
+  /// 1 回目を押して、2 回目 (◯ 狙い通り) を待っている番号。
+  int? _tapNum;
+  Timer? _tapTimer;
+
+  /// **押し始めたときに見えていた試合の状態。** 送るときの照合はこれで
+  /// 作る。待っている間 (0.3 秒・長押し中) に親機の番が進んでも、押した
+  /// ときの人の投擲として送る。進んでいれば親機が「古い」として捨てる
+  /// (codex 指摘 2026-12-12: 送る時点の状態で作ると次の人に入っていた)。
+  LiveMatch? _pressedMatch;
+
+  /// 長押しのピッカーを出しているキー。ほかのキーの長押しは受けない。
+  int? _pickerKeyNum;
+
+  /// 長押しのフリックで選んでいる印 (ピッカーの表示用)。
+  final ValueNotifier<int> _flickAnnotation = ValueNotifier<int>(0);
+  OverlayEntry? _picker;
 
   @override
   void initState() {
@@ -161,6 +184,9 @@ class _RemotePadPageState extends State<RemotePadPage> {
     _tokenSub?.cancel();
     _liveSub?.cancel();
     _applyTimer?.cancel();
+    _tapTimer?.cancel();
+    _picker?.remove();
+    _flickAnnotation.dispose();
     super.dispose();
   }
 
@@ -177,8 +203,93 @@ class _RemotePadPageState extends State<RemotePadPage> {
     return null;
   }
 
-  Future<void> _press(RemoteCommandType type, int value) async {
-    final m = _match;
+  /// 点数ボタンを押した。**0.3 秒待ってから送る。** その間に同じ番号を
+  /// もう一度押したら「◯ 狙い通り」を付けて 1 回だけ送る (親機と同じ操作)。
+  void _onKeyTap(int n) {
+    if (_tapNum != null && (_tapTimer?.isActive ?? false)) {
+      // 同じ番号なら ◯ 狙い通り。**違う番号は受けない** (先に押した方を
+      // 待っているあいだに順番が入れ替わらないように)。
+      if (_tapNum == n) {
+        _tapTimer!.cancel();
+        _tapNum = null;
+        _press(
+          RemoteCommandType.score,
+          n,
+          annotation: 1,
+          snapshot: _pressedMatch,
+        );
+      }
+      return;
+    }
+    if (_pickerKeyNum != null) return;
+    _tapNum = n;
+    _pressedMatch = _match;
+    _tapTimer = Timer(kRemoteDoubleTapWindow, () {
+      final waiting = _tapNum;
+      _tapNum = null;
+      if (waiting != null && mounted) {
+        _press(RemoteCommandType.score, waiting, snapshot: _pressedMatch);
+      }
+    });
+    setState(() {});
+  }
+
+  /// 1 回目の点数を待っているあいだ。ミス・取り消し・ほかの番号は受けない。
+  bool get _waitingSecondTap => _tapTimer?.isActive ?? false;
+
+  void _dismissPicker() {
+    _picker?.remove();
+    _picker = null;
+    _pickerKeyNum = null;
+    _flickAnnotation.value = 0;
+  }
+
+  /// 長押しを始めた。指の周りに印のピッカーを出す。
+  void _onKeyLongPressStart(int n, Offset globalPos) {
+    // 1 回目を待っている・別のキーを長押ししているときは受けない。
+    if (_waitingSecondTap || _pickerKeyNum != null) return;
+    _pressedMatch = _match;
+    _pickerKeyNum = n;
+    _flickAnnotation.value = 0;
+    _picker?.remove();
+    _picker = OverlayEntry(
+      builder:
+          (_) => _FlickPicker(center: globalPos, selected: _flickAnnotation),
+    );
+    Overlay.of(context).insert(_picker!);
+  }
+
+  void _onKeyLongPressMove(int n, Offset fromOrigin) {
+    if (_pickerKeyNum != n) return;
+    _flickAnnotation.value = annotationFromFlick(fromOrigin.dx, fromOrigin.dy);
+  }
+
+  /// 長押しが途中で切れた (指が外れた・ボタンが止まった)。何も送らない。
+  void _onKeyLongPressCancel(int n) {
+    if (_pickerKeyNum == n) _dismissPicker();
+  }
+
+  /// 指を離した。選んだ印を付けて送る (動かしていなければ印なし)。
+  void _onKeyLongPressEnd(int n) {
+    // ピッカーを出したキーだけ。2 本指で別のキーの印が付かないように。
+    if (_pickerKeyNum != n) return;
+    final ann = _flickAnnotation.value;
+    _dismissPicker();
+    _press(
+      RemoteCommandType.score,
+      n,
+      annotation: ann,
+      snapshot: _pressedMatch,
+    );
+  }
+
+  Future<void> _press(
+    RemoteCommandType type,
+    int value, {
+    int annotation = 0,
+    LiveMatch? snapshot,
+  }) async {
+    final m = snapshot ?? _match;
     if (m == null || _blockedReason() != null) return;
     if (_send == RemoteSendState.sending) return;
     final cmd = RemoteCommand(
@@ -189,6 +300,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
       expectedPlayerIndex: m.currentPlayerIndex,
       expectedThrowerId: m.currentThrowerId,
       expectedSeq: m.inputSeq,
+      annotation: annotation,
     );
     setState(() {
       _send = RemoteSendState.sending;
@@ -198,7 +310,11 @@ class _RemotePadPageState extends State<RemotePadPage> {
       _sentLabel =
           type == RemoteCommandType.undo
               ? '取り消し'
-              : (value == 0 ? 'ミス' : '$value点');
+              : (value == 0
+                  ? 'ミス'
+                  : (annotation == 0
+                      ? '$value点'
+                      : '$value点 ${annotationLabel(annotation)}'));
     });
     _applyTimer?.cancel();
     _applyTimer = Timer(kRemoteApplyTimeout, () {
@@ -249,6 +365,12 @@ class _RemotePadPageState extends State<RemotePadPage> {
     }
     final blocked = _blockedReason();
     final canPress = blocked == null && _send != RemoteSendState.sending;
+    // ボタンが止まると長押しの終わりが届かない。ピッカーを残さない。
+    if (!canPress && _picker != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _dismissPicker();
+      });
+    }
     final current =
         m.currentPlayerIndex >= 0 && m.currentPlayerIndex < m.players.length
             ? m.players[m.currentPlayerIndex]
@@ -338,8 +460,19 @@ class _RemotePadPageState extends State<RemotePadPage> {
               child: _Keypad(
                 keyHeight: keyHeight,
                 enabled: canPress,
-                onScore: (v) => _press(RemoteCommandType.score, v),
-                onUndo: () => _press(RemoteCommandType.undo, 0),
+                onKeyTap: _onKeyTap,
+                onKeyLongPressStart: _onKeyLongPressStart,
+                onKeyLongPressMove: _onKeyLongPressMove,
+                onKeyLongPressCancel: _onKeyLongPressCancel,
+                onKeyLongPressEnd: _onKeyLongPressEnd,
+                onMiss: () {
+                  if (_waitingSecondTap || _pickerKeyNum != null) return;
+                  _press(RemoteCommandType.score, 0);
+                },
+                onUndo: () {
+                  if (_waitingSecondTap || _pickerKeyNum != null) return;
+                  _press(RemoteCommandType.undo, 0);
+                },
               ),
             ),
           ],
@@ -533,12 +666,22 @@ class _Keypad extends StatelessWidget {
   const _Keypad({
     required this.keyHeight,
     required this.enabled,
-    required this.onScore,
+    required this.onKeyTap,
+    required this.onKeyLongPressStart,
+    required this.onKeyLongPressMove,
+    required this.onKeyLongPressCancel,
+    required this.onKeyLongPressEnd,
+    required this.onMiss,
     required this.onUndo,
   });
   final double keyHeight;
   final bool enabled;
-  final void Function(int) onScore;
+  final void Function(int) onKeyTap;
+  final void Function(int, Offset) onKeyLongPressStart;
+  final void Function(int, Offset) onKeyLongPressMove;
+  final void Function(int) onKeyLongPressCancel;
+  final void Function(int) onKeyLongPressEnd;
+  final VoidCallback onMiss;
   final VoidCallback onUndo;
 
   @override
@@ -547,29 +690,38 @@ class _Keypad extends StatelessWidget {
     Widget key(int n) => Expanded(
       child: Padding(
         padding: const EdgeInsets.all(AppSpace.xs / 2 + 1),
-        child: SizedBox(
-          height: keyHeight,
-          child: FilledButton(
-            key: ValueKey<String>('remote-key-$n'),
-            onPressed: enabled ? () => onScore(n) : null,
-            style: FilledButton.styleFrom(
-              backgroundColor: c.key,
-              foregroundColor: c.keyInk,
-              disabledBackgroundColor: c.surfaceSunken,
-              disabledForegroundColor: c.inkMuted,
-              side: BorderSide(color: c.keyBorder),
-              padding: EdgeInsets.zero,
-              shape: const RoundedRectangleBorder(
-                borderRadius: AppRadius.keyAll,
+        // 長押し+フリックで印を付ける (上=□・下=◯・左=寄せ・右=飛ばし)。
+        child: GestureDetector(
+          onLongPressStart:
+              enabled ? (d) => onKeyLongPressStart(n, d.globalPosition) : null,
+          onLongPressMoveUpdate:
+              enabled ? (d) => onKeyLongPressMove(n, d.offsetFromOrigin) : null,
+          onLongPressCancel: enabled ? () => onKeyLongPressCancel(n) : null,
+          onLongPressEnd: enabled ? (_) => onKeyLongPressEnd(n) : null,
+          child: SizedBox(
+            height: keyHeight,
+            child: FilledButton(
+              key: ValueKey<String>('remote-key-$n'),
+              onPressed: enabled ? () => onKeyTap(n) : null,
+              style: FilledButton.styleFrom(
+                backgroundColor: c.key,
+                foregroundColor: c.keyInk,
+                disabledBackgroundColor: c.surfaceSunken,
+                disabledForegroundColor: c.inkMuted,
+                side: BorderSide(color: c.keyBorder),
+                padding: EdgeInsets.zero,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: AppRadius.keyAll,
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: kAppFontFamily,
+                  fontSize: 24,
+                  fontWeight: AppWeight.numeral,
+                  fontFeatures: kTabularFigures,
+                ),
               ),
-              textStyle: const TextStyle(
-                fontFamily: kAppFontFamily,
-                fontSize: 24,
-                fontWeight: AppWeight.numeral,
-                fontFeatures: kTabularFigures,
-              ),
+              child: Text('$n'),
             ),
-            child: Text('$n'),
           ),
         ),
       ),
@@ -612,7 +764,7 @@ class _Keypad extends StatelessWidget {
                   height: keyHeight * 0.85,
                   child: FilledButton(
                     key: const ValueKey<String>('remote-miss'),
-                    onPressed: enabled ? () => onScore(0) : null,
+                    onPressed: enabled ? onMiss : null,
                     style: FilledButton.styleFrom(
                       backgroundColor: c.dangerSoft,
                       foregroundColor: c.danger,
@@ -634,6 +786,66 @@ class _Keypad extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// 長押ししている指の周りに出す、印のピッカー (親機と同じ並び)。
+class _FlickPicker extends StatelessWidget {
+  const _FlickPicker({required this.center, required this.selected});
+
+  final Offset center;
+  final ValueNotifier<int> selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget item(int ann, String icon, Offset at) {
+      return Positioned(
+        left: center.dx + at.dx - 48,
+        top: center.dy + at.dy - 22,
+        width: 96,
+        height: 44,
+        child: ValueListenableBuilder<int>(
+          valueListenable: selected,
+          builder: (_, sel, __) {
+            final on = sel == ann;
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                color: on ? c.accent : c.surface,
+                borderRadius: AppRadius.keyAll,
+                border: Border.all(color: on ? c.accent : c.border),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(color: c.shadow, blurRadius: 6),
+                ],
+              ),
+              child: Center(
+                child: Text(
+                  '$icon ${annotationLabel(ann)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: AppWeight.bold,
+                    color: on ? c.onAccent : c.ink,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    return IgnorePointer(
+      child: Stack(
+        children: <Widget>[
+          item(2, '↑', const Offset(0, -70)),
+          item(1, '↓', const Offset(0, 70)),
+          item(3, '←', const Offset(-100, 0)),
+          item(4, '→', const Offset(100, 0)),
+        ],
+      ),
     );
   }
 }

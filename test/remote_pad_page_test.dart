@@ -113,7 +113,9 @@ void main() {
     await pump(tester);
     await feed(tester);
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-7')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     expect(sent, hasLength(1));
     expect(sent.single.type, RemoteCommandType.score);
     expect(sent.single.value, 7);
@@ -128,9 +130,13 @@ void main() {
     await pump(tester);
     await feed(tester);
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-7')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-8')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     expect(sent, hasLength(1));
   });
 
@@ -157,7 +163,9 @@ void main() {
     expect(find.text('「ミス」が入りました'), findsOneWidget);
     // また押せる。
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-3')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     expect(sent, hasLength(2));
   });
 
@@ -165,7 +173,9 @@ void main() {
     await pump(tester);
     await feed(tester);
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-4')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     // 書き込みの完了を待たずに返事が来る。
     tokenCtl.add(
       const RemoteTokenInfo(
@@ -183,7 +193,9 @@ void main() {
     await pump(tester);
     await feed(tester);
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-5')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     tokenCtl.add(
       const RemoteTokenInfo(
         liveId: 'live1234',
@@ -194,6 +206,111 @@ void main() {
     );
     await tester.pump();
     expect(find.textContaining('「5点」は入りませんでした'), findsOneWidget);
+  });
+
+  testWidgets('**同じ番号を 0.3 秒以内に 2 回押すと「◯ 狙い通り」で 1 回だけ送る**', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    final key = find.byKey(const ValueKey<String>('remote-key-9'));
+    await tester.tap(key);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(sent, isEmpty, reason: '1 回目はまだ送らない');
+    await tester.tap(key);
+    await tester.pump();
+    expect(sent, hasLength(1));
+    expect(sent.single.value, 9);
+    expect(sent.single.annotation, 1);
+    expect(find.text('「9点 ◯ 狙い通り」を送っています…'), findsOneWidget);
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent, hasLength(1), reason: '2 回目の分は送らない');
+  });
+
+  for (final (name, offset, ann) in <(String, Offset, int)>[
+    ('上 = □ ガシャ狙い通り', const Offset(0, -60), 2),
+    ('下 = ◯ 狙い通り', const Offset(0, 60), 1),
+    ('左 = 寄せ', const Offset(-60, 0), 3),
+    ('右 = 飛ばし', const Offset(60, 0), 4),
+    ('動かさない = 印なし', Offset.zero, 0),
+  ]) {
+    testWidgets('**長押し+フリック: $name**', (tester) async {
+      await pump(tester);
+      await feed(tester);
+      final key = find.byKey(const ValueKey<String>('remote-key-6'));
+      final g = await tester.startGesture(tester.getCenter(key));
+      await tester.pump(const Duration(milliseconds: 600));
+      if (offset != Offset.zero) {
+        await g.moveBy(offset);
+        await tester.pump();
+      }
+      await g.up();
+      await tester.pump();
+      expect(sent, hasLength(1));
+      expect(sent.single.value, 6);
+      expect(sent.single.annotation, ann);
+    });
+  }
+
+  testWidgets('**押したあとで親機の番が進んでも、押したときの人として送る**', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-8')));
+    await tester.pump(const Duration(milliseconds: 100));
+    // 待っているあいだに親機で次の人へ進んだ。
+    matchCtl.add(match(current: 2));
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent.single.expectedPlayerIndex, 1, reason: '押したときは Bob の番');
+  });
+
+  testWidgets('1 回目を待っているあいだ、ミス・取り消し・別の番号は受けない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-8')));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.tap(find.byKey(const ValueKey<String>('remote-undo')));
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-3')));
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent, hasLength(1));
+    expect(sent.single.value, 8);
+    expect(sent.single.annotation, 0);
+  });
+
+  testWidgets('長押しが途中で止まるとピッカーを消し、何も送らない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    final key = find.byKey(const ValueKey<String>('remote-key-6'));
+    final g = await tester.startGesture(tester.getCenter(key));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('ガシャ狙い通り'), findsOneWidget);
+    await g.cancel();
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('ガシャ狙い通り'), findsNothing);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('長押し中に親機が受け付けを止めたら、ピッカーは残らない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    final key = find.byKey(const ValueKey<String>('remote-key-6'));
+    final g = await tester.startGesture(tester.getCenter(key));
+    await tester.pump(const Duration(milliseconds: 600));
+    tokenCtl.add(const RemoteTokenInfo(liveId: 'live1234', enabled: false));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('ガシャ狙い通り'), findsNothing);
+    await g.up();
+    await tester.pump();
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('ミスは待たずに送り、印は付かない', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.pump();
+    expect(sent.single.value, 0);
+    expect(sent.single.annotation, 0);
   });
 
   testWidgets('しばらく変わらなければ「入りませんでした」', (tester) async {
@@ -211,7 +328,9 @@ void main() {
     await feed(tester, m: match(isSetFinished: true));
     expect(find.text('親機でセットの結果を確認しています'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-7')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     expect(sent, isEmpty);
 
     tokenCtl.add(const RemoteTokenInfo(liveId: 'live1234', enabled: false));
@@ -226,7 +345,9 @@ void main() {
     await tester.pump();
     expect(find.text('試合が終わりました'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-7')));
-    await tester.pump();
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
     expect(sent, isEmpty);
   });
 

@@ -53,6 +53,7 @@ class RemoteCommand {
     required this.expectedPlayerIndex,
     required this.expectedSeq,
     this.expectedThrowerId,
+    this.annotation = 0,
   });
 
   final RemoteCommandType type;
@@ -70,6 +71,11 @@ class RemoteCommand {
   /// 親機の入力の通し番号 ([RemoteHostState.seq])。
   final int expectedSeq;
 
+  /// 投擲の印 (親機の長押し+フリックと同じ)。
+  /// 0=なし / 1=◯ 狙い通り / 2=□ ガシャ狙い通り / 3=寄せ / 4=飛ばし。
+  /// ミス (0 点) と取り消しでは常に 0。
+  final int annotation;
+
   Map<String, dynamic> toMap() => <String, dynamic>{
     'type': type.name,
     'value': value,
@@ -78,6 +84,7 @@ class RemoteCommand {
     'expectedPlayerIndex': expectedPlayerIndex,
     'expectedThrowerId': expectedThrowerId,
     'expectedSeq': expectedSeq,
+    'annotation': annotation,
   };
 
   /// 読めないものは null (捨てる)。
@@ -92,6 +99,9 @@ class RemoteCommand {
     final thrower = map['expectedThrowerId'];
     final seq = map['expectedSeq'];
     if (seq is! int) return null;
+    // 古い子機ページは送ってこないので、無ければ印なし。
+    final ann = map['annotation'] ?? 0;
+    if (ann is! int || ann < 0 || ann > 4) return null;
     if (type == null || value is! int || set is! int || turn is! int) {
       return null;
     }
@@ -106,6 +116,8 @@ class RemoteCommand {
       expectedPlayerIndex: player,
       expectedThrowerId: thrower as String?,
       expectedSeq: seq,
+      // ミスと取り消しに印は付かない。
+      annotation: (type == RemoteCommandType.score && value > 0) ? ann : 0,
     );
   }
 }
@@ -195,3 +207,27 @@ RemoteDecision decideRemoteCommand(RemoteCommand cmd, RemoteHostState host) {
       return RemoteDecision.applyUndo;
   }
 }
+
+/// 長押ししたあと指を動かした向きから、投擲の印を決める (親機と同じ)。
+///
+/// 上=□ ガシャ狙い通り (2)・下=◯ 狙い通り (1)・左=寄せ (3)・右=飛ばし (4)。
+/// [kAnnotationFlickThreshold] 未満しか動かしていなければ印なし (0)。
+const double kAnnotationFlickThreshold = 22;
+
+int annotationFromFlick(double dx, double dy) {
+  if (dx * dx + dy * dy <
+      kAnnotationFlickThreshold * kAnnotationFlickThreshold) {
+    return 0;
+  }
+  if (dy.abs() >= dx.abs()) return dy < 0 ? 2 : 1;
+  return dx < 0 ? 3 : 4;
+}
+
+/// 印の表示名。
+String annotationLabel(int annotation) => switch (annotation) {
+  1 => '◯ 狙い通り',
+  2 => '□ ガシャ狙い通り',
+  3 => '寄せ',
+  4 => '飛ばし',
+  _ => '',
+};

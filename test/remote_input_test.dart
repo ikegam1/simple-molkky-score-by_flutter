@@ -194,4 +194,43 @@ void main() {
       expect(parseRemoteToken(''), isNull);
     });
   });
+
+  group('投擲の印 (長押し+フリック)', () {
+    test('向きで決まる (親機と同じ)', () {
+      expect(annotationFromFlick(0, -40), 2);
+      expect(annotationFromFlick(0, 40), 1);
+      expect(annotationFromFlick(-40, 0), 3);
+      expect(annotationFromFlick(40, 0), 4);
+      expect(annotationFromFlick(5, 5), 0, reason: '少ししか動かしていない');
+    });
+
+    test('印を送って読み戻せる。古い子機ページ (印なし) も読める', () {
+      final c = RemoteCommand(
+        type: RemoteCommandType.score,
+        value: 7,
+        expectedSet: 1,
+        expectedTurn: 3,
+        expectedPlayerIndex: 2,
+        expectedSeq: 5,
+        annotation: 2,
+      );
+      expect(RemoteCommand.fromMap(c.toMap())!.annotation, 2);
+      final old = c.toMap()..remove('annotation');
+      expect(RemoteCommand.fromMap(old)!.annotation, 0);
+      expect(RemoteCommand.fromMap({...c.toMap(), 'annotation': 5}), isNull);
+    });
+
+    test('ミスと取り消しに印は付かない', () {
+      final miss = RemoteCommand(
+        type: RemoteCommandType.score,
+        value: 0,
+        expectedSet: 1,
+        expectedTurn: 1,
+        expectedPlayerIndex: 0,
+        expectedSeq: 0,
+        annotation: 3,
+      );
+      expect(RemoteCommand.fromMap(miss.toMap())!.annotation, 0);
+    });
+  });
 }
