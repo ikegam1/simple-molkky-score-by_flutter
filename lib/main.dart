@@ -22,6 +22,7 @@ import 'logic/match_record_status.dart';
 import 'logic/resume_progress.dart';
 import 'models/game_models.dart';
 import 'logic/game_logic.dart';
+import 'logic/turn_order.dart';
 import 'logic/two_digit_key_input.dart';
 import 'logic/player_name_history.dart';
 import 'logic/regular_players.dart';
@@ -145,9 +146,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.17+182';
+const String _kAppVersion = '1.17.18+183';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.17';
+const String _kDisplayVersion = 'v1.17.18';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -3680,6 +3681,8 @@ class _GameScreenState extends State<GameScreen>
 
   /// [_captureThrowRollback] で控えた状態に戻す。
   void _restoreThrowRollback(_ThrowRollback r) {
+    // 決着の投擲を取り消すので、このセットはまだ誰も取っていない。
+    _currentSetWinnerId = null;
     setState(() {
       currentTurnInSet = r.currentTurnInSet;
       currentPlayerIndex = r.currentPlayerIndex;
@@ -3910,6 +3913,7 @@ class _GameScreenState extends State<GameScreen>
         if (hyakinWinner != null) {
           isSetFinished = true;
           hyakinWinner.setsWon++;
+          _currentSetWinnerId = hyakinWinner.id;
           widget.match.currentSetRecord.turns.add(
             TurnRecord(
               currentTurnInSet,
@@ -3931,7 +3935,7 @@ class _GameScreenState extends State<GameScreen>
           );
           return;
         } else {
-          if (currentPlayerIndex == widget.match.players.length - 1) {
+          if (_thisThrowEndsTurn) {
             widget.match.currentSetRecord.turns.add(
               TurnRecord(
                 currentTurnInSet,
@@ -3953,34 +3957,30 @@ class _GameScreenState extends State<GameScreen>
               );
               if (decision.winner != null) {
                 decision.winner!.setsWon++;
+                _currentSetWinnerId = decision.winner!.id;
               }
               widget.match.finalizeCurrentSetIfNeeded();
 
-              final finalDecision = GameLogic.decideMatchByStandings(
-                widget.match.players,
-              );
               // 100均モードのターン上限による決着にも確認を通す。
               // ここだけ素通しだと、この経路の誤入力が取り消せない。
-              final hyakinWinner = finalDecision.winner ?? decision.winner;
+              //
+              // **勝者は確定と同じ決め方 (match.matchWinner) で出す。**
+              // 100均は 2 セットの合計点 → 投擲数で決まる。以前はここだけ
+              // セット勝数で決めていたので、確認ダイアログが案内した人と
+              // 確定した勝者が食い違うことがあった (codex 指摘 2026-12-11)。
+              final hyakinWinner =
+                  widget.match.matchWinner ??
+                  decision.winner ??
+                  widget.match.players.first;
               unawaited(
                 _confirmDecisiveThrow(
-                  winner: hyakinWinner ?? widget.match.players.first,
-                  winMsg:
-                      hyakinWinner == null
-                          ? ''
-                          : t.get(
-                            'turn_limit_win',
-                            args: {'name': hyakinWinner.name},
-                          ),
+                  winner: hyakinWinner,
+                  winMsg: t.get(
+                    'turn_limit_win',
+                    args: {'name': hyakinWinner.name},
+                  ),
                   rollback: throwRollback,
-                  // **match.isMatchDraw も見る。** 3番モードは合計得点だけで
-                  // 引き分け (共同優勝) を決めるのに対し、
-                  // decideMatchByStandings はセット取得数で勝者を返す。
-                  // 落とすと共同優勝が「勝者あり」になる (codex 指摘)。
-                  isDraw:
-                      widget.match.isMatchDraw ||
-                      finalDecision.isDraw ||
-                      finalDecision.winner == null,
+                  isDraw: widget.match.isMatchDraw,
                 ),
               );
               return;
@@ -4095,6 +4095,7 @@ class _GameScreenState extends State<GameScreen>
       if (winner != null) {
         isSetFinished = true;
         winner.setsWon++;
+        _currentSetWinnerId = winner.id;
         widget.match.currentSetRecord.turns.add(
           TurnRecord(
             currentTurnInSet,
@@ -4142,7 +4143,7 @@ class _GameScreenState extends State<GameScreen>
         }
         _showSetWinnerDialog(winner, winMsg: winMsg);
       } else {
-        if (currentPlayerIndex == widget.match.players.length - 1) {
+        if (_thisThrowEndsTurn) {
           widget.match.currentSetRecord.turns.add(
             TurnRecord(
               currentTurnInSet,
@@ -4164,6 +4165,7 @@ class _GameScreenState extends State<GameScreen>
             );
             if (decision.winner != null) {
               decision.winner!.setsWon++;
+              _currentSetWinnerId = decision.winner!.id;
             }
 
             final tempCompleted = List<SetRecord>.from(
@@ -4187,10 +4189,15 @@ class _GameScreenState extends State<GameScreen>
               // 合計) を見るので、いま終わったセットを積む前だと別の人を
               // 勝者として案内してしまう。
               widget.match.finalizeCurrentSetIfNeeded();
-              final finalDecision = GameLogic.decideMatchByStandings(
-                widget.match.players,
-              );
-              final provisionalWinner = finalDecision.winner ?? decision.winner;
+              // **勝者と引き分けは、普通の決着と同じ決め方で出す**
+              // (match.matchWinner / match.isMatchDraw)。以前はここだけ
+              // セット勝数 (decideMatchByStandings) で決めていたので、
+              // 3番やセット数固定では確認ダイアログが案内した人と確定した
+              // 勝者が食い違い、投擲数で決まる場合も引き分けになっていた
+              // (codex 指摘 2026-12-11)。
+              final isDraw = widget.match.isMatchDraw;
+              final provisionalWinner =
+                  isDraw ? null : (widget.match.matchWinner ?? decision.winner);
               unawaited(
                 _confirmDecisiveThrow(
                   winner: provisionalWinner ?? widget.match.players.first,
@@ -4202,19 +4209,15 @@ class _GameScreenState extends State<GameScreen>
                             args: {'name': provisionalWinner.name},
                           ),
                   rollback: throwRollback,
-                  // **match.isMatchDraw も見る。** 3番モードは合計得点だけで
-                  // 引き分け (共同優勝) を決めるのに対し、
-                  // decideMatchByStandings はセット取得数で勝者を返す。
-                  // 落とすと共同優勝が「勝者あり」になる (codex 指摘)。
-                  isDraw:
-                      widget.match.isMatchDraw ||
-                      finalDecision.isDraw ||
-                      finalDecision.winner == null,
+                  isDraw: isDraw || provisionalWinner == null,
                 ),
               );
               return;
             }
-            widget.match.finalizeCurrentSetIfNeeded();
+            // **ここでは確定しない。** 確定はセットの結果ダイアログが
+            // 「戻す前の状態」を控えたあとに行う。先に確定すると、控えた
+            // 状態に今のセットの点が入ってしまい、「戻る」→ 確定し直しで
+            // **同じセットの点が二重に積まれる** (codex 指摘 2026-12-11)。
 
             if (decision.winner != null) {
               _showSetWinnerDialog(
@@ -4380,6 +4383,16 @@ class _GameScreenState extends State<GameScreen>
   /// 復元した経過秒。[_resetElapsedTimer] が 0 に戻してしまうので、
   /// いったん受けておいて後から入れ直す (codex 指摘)。
   int? _restoredElapsedSeconds;
+
+  /// いま投げた人でターンが終わるか。
+  ///
+  /// **席の番号ではなく、後ろに失格していない人がいるかで見る。** 最後の
+  /// 席の人が失格していると、席の番号で見た場合ターンの記録が保存されず、
+  /// ターン上限の判定も通らない (codex 指摘 2026-12-11)。判定は
+  /// [_nextPlayer] がターンを進める条件と同じ。
+  bool get _thisThrowEndsTurn => endsTurn(<bool>[
+    for (final p in widget.match.players) p.isDisqualified,
+  ], currentPlayerIndex);
 
   void _nextPlayer() {
     int start = currentPlayerIndex;
@@ -4827,8 +4840,17 @@ class _GameScreenState extends State<GameScreen>
   void _upgradeLastAnnotation(String playerId) =>
       _updateLastAnnotation(playerId, 1);
 
-  // setWinner: セット勝者（winnerのsetsWonはすでに+1済みのため-1して保存）
-  void _saveSetSnapshot({Player? setWinner}) {
+  /// いまのセットで `setsWon` を 1 足した人。足していなければ null。
+  ///
+  /// **戻すときに引く相手はこの人。** 以前は「試合の勝者が最後のセットを
+  /// 取った」と決め打ちしていたので、試合の勝者と最後のセットの勝者が
+  /// 違うと (100均・3番・セット数固定)、「点数を修正する」で勝った人の
+  /// セット勝数が 1 減り、本当に取った人は 1 多いままだった (codex 指摘
+  /// 2026-12-11)。引き分けで終わった試合でも同じことが起きる。
+  String? _currentSetWinnerId;
+
+  // セット勝者 ([_currentSetWinnerId]) は setsWon が +1 済みなので -1 して保存
+  void _saveSetSnapshot() {
     _prevSetSnapshot = _PrevSetSnapshot(
       currentSetIndex: widget.match.currentSetIndex,
       currentTurnInSet: currentTurnInSet,
@@ -4842,7 +4864,8 @@ class _GameScreenState extends State<GameScreen>
                   'currentScore': p.currentScore,
                   'consecutiveMisses': p.consecutiveMisses,
                   'isDisqualified': p.isDisqualified,
-                  'setsWon': p == setWinner ? p.setsWon - 1 : p.setsWon,
+                  'setsWon':
+                      p.id == _currentSetWinnerId ? p.setsWon - 1 : p.setsWon,
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
@@ -4861,7 +4884,7 @@ class _GameScreenState extends State<GameScreen>
   /// `_saveSetSnapshot` との違いは、`finalizeCurrentSetIfNeeded()` で全員の
   /// `setFinalScores` に最終セット分が追加されているため、`setFinalScoresLen`
   /// を -1 補正して「試合終了処理前」の長さで保存する点。
-  void _saveMatchEndSnapshot({Player? setWinner}) {
+  void _saveMatchEndSnapshot() {
     _prevSetSnapshot = _PrevSetSnapshot(
       currentSetIndex: widget.match.currentSetIndex,
       currentTurnInSet: currentTurnInSet,
@@ -4875,7 +4898,8 @@ class _GameScreenState extends State<GameScreen>
                   'currentScore': p.currentScore,
                   'consecutiveMisses': p.consecutiveMisses,
                   'isDisqualified': p.isDisqualified,
-                  'setsWon': p == setWinner ? p.setsWon - 1 : p.setsWon,
+                  'setsWon':
+                      p.id == _currentSetWinnerId ? p.setsWon - 1 : p.setsWon,
                   'scoreHistory': List<int>.from(p.scoreHistory),
                   'scoreSnapshot': List<int>.from(p.scoreSnapshot),
                   'missSnapshot': List<int>.from(p.missSnapshot),
@@ -4942,8 +4966,10 @@ class _GameScreenState extends State<GameScreen>
 
     // 勝利ターンの TurnRecord を削除し、そのターンの投擲も全て取り消す
     // → スコア表が正しく「そのターンの開始時」を示すようにする
+    int? winTurnNumber;
     if (snap.currentSetRecord.turns.isNotEmpty) {
       final winTurn = snap.currentSetRecord.turns.removeLast();
+      winTurnNumber = winTurn.turnNumber;
       for (final p in widget.match.players) {
         if (!winTurn.scores.containsKey(p.id)) continue;
         if (winTurn.systemCalculatedPlayerIds.contains(p.id)) {
@@ -4982,10 +5008,23 @@ class _GameScreenState extends State<GameScreen>
       }
     }
 
-    // 勝利ターンの開始位置に配置（currentTurnInSet=N、player 0 が次の投擲者）
+    // **戻す先のターン番号は、取り除いたターンの番号。** 時間切れで終わった
+    // 試合は、途中のターンを捨てたあと番号だけ次の周に進んでいる。
+    // スナップショットの番号を使うと、完了したターンを消したのに番号は
+    // 次の周のままになる (codex 指摘 2026-12-11)。
+    final resumeTurn = winTurnNumber ?? snap.currentTurnInSet;
+
+    // 勝利ターンの開始位置に配置。**先頭の席の人が失格していたら、その次の
+    // 失格していない人から** (codex 指摘 2026-12-11)。以前は先頭に固定して
+    // いたので、失格した人の番になって投擲が記録されなかった。
+    final firstSeat = firstActiveSeat(<bool>[
+      for (final p in widget.match.players) p.isDisqualified,
+    ]);
+    // このセットはまだ誰も取っていない。
+    _currentSetWinnerId = null;
     setState(() {
-      currentTurnInSet = snap.currentTurnInSet;
-      currentPlayerIndex = 0;
+      currentTurnInSet = resumeTurn;
+      currentPlayerIndex = firstSeat;
       isSetFinished = false;
       turnInProgressScores = {};
       systemCalculatedIds = {};
@@ -5004,6 +5043,10 @@ class _GameScreenState extends State<GameScreen>
     // (Firestore) しか見ない。ここで控えておかないと、戻した直後に
     // アプリを閉じたとき、**取り消したはずの投擲が復活する**。
     _persistMatchSnapshot();
+    // **ライブ表示にも戻したことを送る。** 最初のセットを戻すと完了した
+    // セットが空になり、`_saveInterimResult` は何もせずに終わる。そのままだと
+    // 見ている側に取り消した点数や終了表示が残る (codex 指摘 2026-12-11)。
+    _syncLiveMatch();
   }
 
   void _showPinTipsDialog(BuildContext context) {
@@ -5092,31 +5135,54 @@ class _GameScreenState extends State<GameScreen>
       return;
     }
     setState(() {
-      if (currentPlayerIndex == 0) {
-        currentTurnInSet--;
-        currentPlayerIndex = widget.match.players.length - 1;
-        // ターンの境界を戻る際、保存済みのターン記録を復元する
-        if (widget.match.currentSetRecord.turns.isNotEmpty) {
-          final lastTurn = widget.match.currentSetRecord.turns.removeLast();
-          turnInProgressScores = Map<String, int>.from(lastTurn.scores);
-          systemCalculatedIds = Set<String>.from(
-            lastTurn.systemCalculatedPlayerIds,
-          );
-          _turnAnnotations = Map<String, int>.from(lastTurn.scoreAnnotations);
-        }
-      } else {
-        currentPlayerIndex--;
+      // **直前に投げた人を探す。** 失格して投げていない人は飛ばし、
+      // 先頭より前に戻ったら前のターンへ (lib/logic/turn_order.dart)。
+      //
+      // 以前は先頭の席で探すのをやめていたので、**先頭の人が失格していると
+      // その人の昔の投擲を消していた** (codex 指摘 2026-12-11)。
+      final players = widget.match.players;
+      final turns = widget.match.currentSetRecord.turns;
+      // **前のターンの記録が本当に 1 つ前のターンのものか。**
+      //
+      // 以前の版は、最後の席の人が失格するとターンの記録を保存しなかった。
+      // その版で途中まで進めた試合を再開すると、`turns.last` が 2 つ以上
+      // 前のターンのことがある。それを前のターンとして戻すと、**別の人の
+      // 投擲とターンの記録を消す** (codex 指摘 2026-12-11)。
+      final hasPrevTurn =
+          turns.isNotEmpty && turns.last.turnNumber == currentTurnInSet - 1;
+      Set<int> seatsOf(Iterable<String> ids) {
+        final set = ids.toSet();
+        return <int>{
+          for (var i = 0; i < players.length; i++)
+            if (set.contains(players[i].id)) i,
+        };
       }
 
-      // 失格済みのプレイヤーをスキップするが、今ターンで実際に投擲して
-      // 失格になったプレイヤー（turnInProgressScores に含まれる）はスキップしない
-      while (widget.match.players[currentPlayerIndex].isDisqualified &&
-          currentPlayerIndex > 0 &&
-          !turnInProgressScores.containsKey(
-            widget.match.players[currentPlayerIndex].id,
-          )) {
-        currentPlayerIndex--;
+      final target = findUndoTarget(
+        disqualified: <bool>[for (final p in players) p.isDisqualified],
+        current: currentPlayerIndex,
+        currentTurnThrowers: seatsOf(turnInProgressScores.keys),
+        previousTurnThrowers:
+            hasPrevTurn ? seatsOf(turns.last.scores.keys) : null,
+      );
+      // 前のターンへ戻るのに、その記録が無い (または合わない) ときは
+      // **何も消さない。** 誰の投擲か確かめられないものを消すより、
+      // 手で直してもらう方が安全。
+      if (target == null || (target.crossesTurn && !hasPrevTurn)) {
+        selectedSkitels.clear();
+        return;
       }
+      if (target.crossesTurn) {
+        currentTurnInSet--;
+        // ターンの境界を戻る際、保存済みのターン記録を復元する
+        final lastTurn = turns.removeLast();
+        turnInProgressScores = Map<String, int>.from(lastTurn.scores);
+        systemCalculatedIds = Set<String>.from(
+          lastTurn.systemCalculatedPlayerIds,
+        );
+        _turnAnnotations = Map<String, int>.from(lastTurn.scoreAnnotations);
+      }
+      currentPlayerIndex = target.index;
 
       final p = widget.match.players[currentPlayerIndex];
       if (p.scoreHistory.isNotEmpty) {
@@ -5143,10 +5209,12 @@ class _GameScreenState extends State<GameScreen>
         }
       }
 
-      // selfTurnMode: TurnRecordも直前分を削除する（各投で即追加しているため）
-      if (_isSelfTurnMode && widget.match.currentSetRecord.turns.isNotEmpty) {
-        widget.match.currentSetRecord.turns.removeLast();
-      }
+      // **セルフ N ターンでも、ターンの記録を消すのは上の 1 回だけ。**
+      //
+      // 1 人なので毎投がターンの境目になり、上の「前のターンへ戻る」で
+      // その投擲の記録を取り出している。以前はここでもう 1 つ消していて、
+      // **1 回の取り消しで 2 投ぶんの記録が消えていた** (codex 指摘
+      // 2026-12-11)。
       selectedSkitels.clear();
     });
     _resetElapsedTimer();
@@ -5279,6 +5347,7 @@ class _GameScreenState extends State<GameScreen>
 
   void _startNextChallenge() {
     widget.match.prepareNextSet();
+    _currentSetWinnerId = null;
     setState(() {
       currentPlayerIndex = 0;
       currentTurnInSet = 1;
@@ -5570,7 +5639,7 @@ class _GameScreenState extends State<GameScreen>
   void _showSetWinnerDialog(Player winner, {required String winMsg}) {
     final t = L10n.of(context);
     final int finishedSetNum = widget.match.currentSetIndex; // 現在のセット番号を保持
-    _saveSetSnapshot(setWinner: winner);
+    _saveSetSnapshot();
     // **prepareNextSet はここでは呼ばない。** ダイアログでセット数を延ばせる
     // ようにしたため (2026-09-19)、limit を確定してから次セットを作らないと
     // 変更前の形式で決まった投げ順が残る (raceTo は最終セットが近いと合計点順に
@@ -5728,6 +5797,7 @@ class _GameScreenState extends State<GameScreen>
                           widget.match.extendLimit(pendingLimit);
                         }
                         widget.match.prepareNextSet(manualOrder: true);
+                        _currentSetWinnerId = null;
                         widget.match.applyManualOrder(reorderList);
                         currentPlayerIndex = 0;
                         currentTurnInSet = 1;
@@ -5874,7 +5944,7 @@ class _GameScreenState extends State<GameScreen>
     // 「点数を修正する」用に試合終了直前の状態をスナップショット保存。
     // 試合終了時は finalizeCurrentSetIfNeeded() で setFinalScores が
     // 全員に追加されているため、setFinalScoresLen も -1 補正する必要がある。
-    _saveMatchEndSnapshot(setWinner: winner);
+    _saveMatchEndSnapshot();
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -6103,6 +6173,7 @@ class _GameScreenState extends State<GameScreen>
                           widget.match.extendLimit(pendingLimit);
                         }
                         widget.match.prepareNextSet(manualOrder: true);
+                        _currentSetWinnerId = null;
                         widget.match.applyManualOrder(reorderList);
                         currentPlayerIndex = 0;
                         currentTurnInSet = 1;
@@ -6137,7 +6208,8 @@ class _GameScreenState extends State<GameScreen>
     final int finishedSetNum = widget.match.currentSetIndex;
     final allSets = _buildAllSets();
     // 「点数を修正する」用に試合終了直前の状態をスナップショット保存。
-    // 引き分けは setsWon が +1 されないので setWinner は null。
+    // 引き分けでも、最後のセットを誰かが取っていれば [_currentSetWinnerId]
+    // に入っている (セット数固定で 1-1 になった場合など)。
     // ただし finalize で setFinalScores は全員追加されているので補正必要。
     _saveMatchEndSnapshot();
     showDialog(
