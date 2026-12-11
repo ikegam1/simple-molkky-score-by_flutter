@@ -35,6 +35,7 @@ class LiveMatchService {
     required MolkkyMatch match,
     required int currentPlayerIndex,
     required int currentTurnInSet,
+    String? ownerUid,
   }) async {
     final existing =
         await _col.where('matchId', isEqualTo: matchId).limit(1).get();
@@ -56,6 +57,7 @@ class LiveMatchService {
       currentTurnInSet: currentTurnInSet,
       isEnded: false,
       now: DateTime.now(),
+      ownerUid: ownerUid,
     );
     await _col.doc(liveId).set(live.toMap());
     return liveId;
@@ -69,6 +71,8 @@ class LiveMatchService {
     required int currentPlayerIndex,
     required int currentTurnInSet,
     required bool isEnded,
+    bool isSetFinished = false,
+    String? ownerUid,
   }) async {
     final now = DateTime.now();
     final live = _buildLiveMatch(
@@ -79,6 +83,8 @@ class LiveMatchService {
       currentTurnInSet: currentTurnInSet,
       isEnded: isEnded,
       now: now,
+      isSetFinished: isSetFinished,
+      ownerUid: ownerUid,
     );
     final data = live.toMap();
     if (isEnded) {
@@ -119,7 +125,14 @@ class LiveMatchService {
     required int currentTurnInSet,
     required bool isEnded,
     required DateTime now,
+    bool isSetFinished = false,
+    String? ownerUid,
   }) {
+    final current =
+        currentPlayerIndex >= 0 && currentPlayerIndex < match.players.length
+            ? match.players[currentPlayerIndex]
+            : null;
+    final thrower = current?.currentThrower;
     return LiveMatch(
       liveId: liveId,
       matchId: matchId,
@@ -131,6 +144,10 @@ class LiveMatchService {
       isEnded: isEnded,
       createdAt: now,
       expiresAt: now.add(const Duration(hours: _liveDurationHours)),
+      isSetFinished: isSetFinished,
+      currentThrowerId: thrower?.id,
+      currentThrowerName: thrower?.name,
+      ownerUid: ownerUid,
     );
   }
 }

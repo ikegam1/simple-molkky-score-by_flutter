@@ -408,6 +408,10 @@ abstract final class FixedColors {
   static const Color scoreboardAlert = Color(0xFFF44336);
   static const Color scoreboardInk = Color(0xFFFFFFFF);
 
+  // ── QR コード (読み取りやすさのため明暗に関係なく白地に黒) ─────────
+  static const Color qrBackground = Color(0xFFFFFFFF);
+  static const Color qrForeground = Color(0xFF000000);
+
   // ── 星の中の数字 (金色の星の上) ───────────────────────────
   // 白だと金色の星の上で読めない (ライト 2.4:1・ダーク 1.6:1, codex 指摘)。
   static const Color onStar = Color(0xFF2B1D00);

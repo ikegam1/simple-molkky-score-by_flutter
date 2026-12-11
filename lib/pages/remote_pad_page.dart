@@ -1,0 +1,622 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../logic/remote_input.dart';
+import '../models/live_match.dart';
+import '../services/live_match_service.dart';
+import '../services/remote_input_service.dart';
+import '../ui/app_colors.dart';
+import '../ui/app_theme.dart';
+import '../ui/app_tokens.dart';
+
+/// 別のスマホ (子機) から点数を入れるページ (`/#/remote/<token>`)。
+///
+/// **OBS 用のライブ表示 (`/#/live/<id>`) とは別のページ。** あちらは配信に
+/// 重ねるので、ボタンを出さない。
+///
+/// 試合の状態を持つのは親機だけ。ここは押されたボタンを親機に伝え、
+/// 結果はライブ表示と同じ文書 (liveMatches) を見て出す。
+class RemotePadPage extends StatefulWidget {
+  const RemotePadPage({
+    super.key,
+    required this.token,
+    this.watchToken,
+    this.watchMatch,
+    this.send,
+    this.signIn,
+  });
+
+  final String token;
+
+  /// 以下はテストで差し替える。省略時は Firestore を使う。
+  final Stream<RemoteTokenInfo?> Function(String token)? watchToken;
+  final Stream<LiveMatch?> Function(String liveId)? watchMatch;
+  final Future<void> Function(String token, RemoteCommand cmd)? send;
+
+  /// 匿名ログイン (テストで差し替える)。
+  final Future<void> Function()? signIn;
+
+  @override
+  State<RemotePadPage> createState() => _RemotePadPageState();
+}
+
+/// 送った入力の行方。
+enum RemoteSendState { idle, sending, applied, notApplied }
+
+/// 押してから、親機の状態が変わるのを待つ時間。過ぎたら「入りませんでした」。
+const Duration kRemoteApplyTimeout = Duration(seconds: 8);
+
+class _RemotePadPageState extends State<RemotePadPage> {
+  RemoteInputService? _remoteService;
+  LiveMatchService? _liveService;
+
+  Stream<RemoteTokenInfo?> _watchToken(String token) =>
+      widget.watchToken?.call(token) ??
+      (_remoteService ??= RemoteInputService()).watchToken(token);
+
+  Stream<LiveMatch?> _watchMatch(String liveId) =>
+      widget.watchMatch?.call(liveId) ??
+      (_liveService ??= LiveMatchService()).watchLiveMatch(liveId);
+
+  Future<void> _sendCommand(String token, RemoteCommand cmd) =>
+      widget.send?.call(token, cmd) ??
+      (_remoteService ??= RemoteInputService()).sendCommand(token, cmd);
+
+  StreamSubscription<RemoteTokenInfo?>? _tokenSub;
+  StreamSubscription<LiveMatch?>? _liveSub;
+
+  bool _loading = true;
+  String? _error;
+  RemoteTokenInfo? _token;
+  LiveMatch? _match;
+
+  RemoteSendState _send = RemoteSendState.idle;
+  String? _sentLabel;
+  String? _sentKey;
+  Timer? _applyTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  Future<void> _start() async {
+    try {
+      if (widget.signIn != null) {
+        await widget.signIn!();
+      } else if (FirebaseAuth.instance.currentUser == null) {
+        await FirebaseAuth.instance.signInAnonymously();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '接続できませんでした。通信を確認して開き直してください';
+      });
+      return;
+    }
+    _tokenSub = _watchToken(widget.token).listen(
+      (info) {
+        if (!mounted) return;
+        setState(() {
+          _token = info;
+          if (info == null) {
+            _loading = false;
+            _error = 'この入力用 URL は使えません (期限切れか、URL が違います)';
+          }
+        });
+        if (info != null && _liveSub == null) {
+          _liveSub = _watchMatch(info.liveId).listen(_onMatch, onError: (_) {});
+        }
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _error = 'この入力用 URL は使えません (期限切れか、URL が違います)';
+        });
+      },
+    );
+  }
+
+  void _onMatch(LiveMatch? m) {
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _match = m;
+      // 親機の状態が変わった = 押したものが入った (または取り消された)。
+      if (_send == RemoteSendState.sending &&
+          m != null &&
+          _stateKey(m) != _sentKey) {
+        _applyTimer?.cancel();
+        _send = RemoteSendState.applied;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tokenSub?.cancel();
+    _liveSub?.cancel();
+    _applyTimer?.cancel();
+    super.dispose();
+  }
+
+  static String _stateKey(LiveMatch m) =>
+      '${m.currentSetIndex}/${m.currentTurnInSet}/${m.currentPlayerIndex}/'
+      '${m.currentThrowerId}/${m.isSetFinished}/${m.isEnded}/'
+      '${m.players.map((p) => p.currentScore).join(',')}';
+
+  /// いまボタンを押せるか。押せないときは理由を返す。
+  String? _blockedReason() {
+    final t = _token;
+    final m = _match;
+    if (t == null || m == null) return '試合の情報を読み込んでいます';
+    if (t.isExpired) return 'この入力用 URL は期限切れです';
+    if (!t.enabled) return '親機で入力の受け付けが止められています';
+    if (m.isEnded) return '試合が終わりました';
+    if (m.isSetFinished) return '親機でセットの結果を確認しています';
+    if (_send == RemoteSendState.sending) return null;
+    return null;
+  }
+
+  Future<void> _press(RemoteCommandType type, int value) async {
+    final m = _match;
+    if (m == null || _blockedReason() != null) return;
+    if (_send == RemoteSendState.sending) return;
+    final cmd = RemoteCommand(
+      type: type,
+      value: value,
+      expectedSet: m.currentSetIndex,
+      expectedTurn: m.currentTurnInSet,
+      expectedPlayerIndex: m.currentPlayerIndex,
+      expectedThrowerId: m.currentThrowerId,
+    );
+    setState(() {
+      _send = RemoteSendState.sending;
+      _sentKey = _stateKey(m);
+      _sentLabel =
+          type == RemoteCommandType.undo
+              ? '取り消し'
+              : (value == 0 ? 'ミス' : '$value点');
+    });
+    _applyTimer?.cancel();
+    _applyTimer = Timer(kRemoteApplyTimeout, () {
+      if (!mounted || _send != RemoteSendState.sending) return;
+      setState(() => _send = RemoteSendState.notApplied);
+    });
+    try {
+      await _sendCommand(widget.token, cmd);
+    } catch (_) {
+      _applyTimer?.cancel();
+      if (!mounted) return;
+      setState(() => _send = RemoteSendState.notApplied);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Scaffold(
+      backgroundColor: c.page,
+      appBar: AppBar(
+        title: const Text('スコア入力'),
+        centerTitle: false,
+        actions: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpace.md),
+            child: Center(
+              child: Text(
+                'Easy Molkky Score',
+                style: TextStyle(fontSize: 12, color: c.inkMuted),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(child: _buildBody(context)),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    final c = context.colors;
+    if (_error != null) {
+      return _Message(icon: Icons.link_off, text: _error!);
+    }
+    final m = _match;
+    if (_loading || m == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final blocked = _blockedReason();
+    final canPress = blocked == null && _send != RemoteSendState.sending;
+    final current =
+        m.currentPlayerIndex >= 0 && m.currentPlayerIndex < m.players.length
+            ? m.players[m.currentPlayerIndex]
+            : null;
+    final who = m.currentThrowerName ?? current?.name ?? '';
+    return LayoutBuilder(
+      builder: (context, box) {
+        // 小さい画面ではボタンを低くする (8 人ぶんの点と並べても収まるよう)。
+        final rows = (m.players.length + 3) ~/ 4;
+        final fixed = 92.0 + rows * 50.0 + 40 + AppSpace.sm * 3 + 60;
+        final keyHeight = ((box.maxHeight - fixed) / 4.4).clamp(38.0, 64.0);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // ── いまの番 ─────────────────────────────────────
+            Container(
+              key: const ValueKey<String>('remote-current'),
+              margin: const EdgeInsets.fromLTRB(
+                AppSpace.md,
+                AppSpace.md,
+                AppSpace.md,
+                AppSpace.sm,
+              ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpace.lg,
+                vertical: AppSpace.md,
+              ),
+              decoration: BoxDecoration(
+                color: c.turnHighlight,
+                borderRadius: AppRadius.cardAll,
+                border: Border.all(color: c.turnHighlightBorder, width: 1.5),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'SET ${m.currentSetIndex} ・ ターン ${m.currentTurnInSet}',
+                          style: TextStyle(fontSize: 12, color: c.inkSecondary),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$who の番',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: AppWeight.bold,
+                            color: c.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (current != null)
+                    Text(
+                      '${current.currentScore}',
+                      style: TextStyle(
+                        fontSize: 36,
+                        fontWeight: AppWeight.numeral,
+                        color: c.accentInk,
+                        fontFeatures: kTabularFigures,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            // ── 全員の点 (8 人まで) ─────────────────────────────
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+              child: _PlayerGrid(match: m),
+            ),
+            const SizedBox(height: AppSpace.sm),
+            // ── 送った入力の行方 ───────────────────────────────
+            _StatusBar(blocked: blocked, send: _send, label: _sentLabel),
+            const Spacer(),
+            // ── 点数ボタン ───────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpace.md,
+                0,
+                AppSpace.md,
+                AppSpace.md,
+              ),
+              child: _Keypad(
+                keyHeight: keyHeight,
+                enabled: canPress,
+                onScore: (v) => _press(RemoteCommandType.score, v),
+                onUndo: () => _press(RemoteCommandType.undo, 0),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpace.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(icon, size: 48, color: c.inkMuted),
+            const SizedBox(height: AppSpace.md),
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 16, color: c.inkSecondary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlayerGrid extends StatelessWidget {
+  const _PlayerGrid({required this.match});
+  final LiveMatch match;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final players = match.players;
+    // 8 人でも 2 段に収まるよう、4 列で並べる。少ないときは人数ぶん。
+    final cols = players.length <= 4 ? players.length.clamp(1, 4) : 4;
+    return LayoutBuilder(
+      builder: (context, box) {
+        const gap = AppSpace.xs;
+        final w = (box.maxWidth - gap * (cols - 1)) / cols;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: <Widget>[
+            for (var i = 0; i < players.length; i++)
+              SizedBox(
+                width: w,
+                child: _PlayerTile(
+                  player: players[i],
+                  isCurrent: i == match.currentPlayerIndex,
+                  colors: c,
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PlayerTile extends StatelessWidget {
+  const _PlayerTile({
+    required this.player,
+    required this.isCurrent,
+    required this.colors,
+  });
+  final LivePlayer player;
+  final bool isCurrent;
+  final AppColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = colors;
+    final muted = player.isDisqualified;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpace.sm,
+        vertical: AppSpace.xs + 2,
+      ),
+      decoration: BoxDecoration(
+        color: isCurrent ? c.accent : c.surface,
+        borderRadius: AppRadius.keyAll,
+        border: Border.all(color: isCurrent ? c.accent : c.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            player.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color:
+                  isCurrent
+                      ? c.onAccent
+                      : (muted ? c.inkMuted : c.inkSecondary),
+              decoration: muted ? TextDecoration.lineThrough : null,
+            ),
+          ),
+          Row(
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  '${player.currentScore}',
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: AppWeight.numeral,
+                    fontFeatures: kTabularFigures,
+                    color:
+                        isCurrent ? c.onAccent : (muted ? c.inkMuted : c.ink),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              if (player.consecutiveMisses > 0)
+                Text(
+                  '☠' * player.consecutiveMisses.clamp(0, 3),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isCurrent ? c.onAccent : c.danger,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusBar extends StatelessWidget {
+  const _StatusBar({
+    required this.blocked,
+    required this.send,
+    required this.label,
+  });
+  final String? blocked;
+  final RemoteSendState send;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final (String? text, Color? bg, Color? fg) = switch (send) {
+      _ when blocked != null => (blocked, c.warningSoft, c.warningInk),
+      RemoteSendState.sending => ('「$label」を送っています…', c.infoSoft, c.infoInk),
+      RemoteSendState.applied => (
+        '「$label」が入りました',
+        c.successSoft,
+        c.successInk,
+      ),
+      RemoteSendState.notApplied => (
+        '「$label」は入りませんでした。親機の画面を確認してください',
+        c.dangerSoft,
+        c.dangerInk,
+      ),
+      RemoteSendState.idle => (null, null, null),
+    };
+    if (text == null) return const SizedBox(height: 40);
+    return Container(
+      key: const ValueKey<String>('remote-status'),
+      height: 40,
+      margin: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(color: bg, borderRadius: AppRadius.keyAll),
+      child: Text(
+        text,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 13, color: fg, fontWeight: AppWeight.medium),
+      ),
+    );
+  }
+}
+
+class _Keypad extends StatelessWidget {
+  const _Keypad({
+    required this.keyHeight,
+    required this.enabled,
+    required this.onScore,
+    required this.onUndo,
+  });
+  final double keyHeight;
+  final bool enabled;
+  final void Function(int) onScore;
+  final VoidCallback onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    Widget key(int n) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpace.xs / 2 + 1),
+        child: SizedBox(
+          height: keyHeight,
+          child: FilledButton(
+            key: ValueKey<String>('remote-key-$n'),
+            onPressed: enabled ? () => onScore(n) : null,
+            style: FilledButton.styleFrom(
+              backgroundColor: c.key,
+              foregroundColor: c.keyInk,
+              disabledBackgroundColor: c.surfaceSunken,
+              disabledForegroundColor: c.inkMuted,
+              side: BorderSide(color: c.keyBorder),
+              padding: EdgeInsets.zero,
+              shape: const RoundedRectangleBorder(
+                borderRadius: AppRadius.keyAll,
+              ),
+              textStyle: const TextStyle(
+                fontFamily: kAppFontFamily,
+                fontSize: 24,
+                fontWeight: AppWeight.numeral,
+                fontFeatures: kTabularFigures,
+              ),
+            ),
+            child: Text('$n'),
+          ),
+        ),
+      ),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (var row = 0; row < 3; row++)
+          Row(
+            children: <Widget>[for (var i = 1; i <= 4; i++) key(row * 4 + i)],
+          ),
+        const SizedBox(height: AppSpace.xs),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpace.xs / 2 + 1),
+                child: SizedBox(
+                  height: keyHeight * 0.85,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey<String>('remote-undo'),
+                    onPressed: enabled ? onUndo : null,
+                    icon: const Icon(Icons.undo),
+                    label: const Text('取り消し'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: c.danger,
+                      side: BorderSide(color: c.dangerBorder),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: AppRadius.keyAll,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpace.xs / 2 + 1),
+                child: SizedBox(
+                  height: keyHeight * 0.85,
+                  child: FilledButton(
+                    key: const ValueKey<String>('remote-miss'),
+                    onPressed: enabled ? () => onScore(0) : null,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: c.dangerSoft,
+                      foregroundColor: c.danger,
+                      side: BorderSide(color: c.dangerBorder),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: AppRadius.keyAll,
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: kAppFontFamily,
+                        fontSize: 18,
+                        fontWeight: AppWeight.bold,
+                      ),
+                    ),
+                    child: const Text('ミス (0)'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

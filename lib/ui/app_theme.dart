@@ -7,6 +7,14 @@ import 'app_tokens.dart';
 ///
 /// 部品 (ボタン・カード・ダイアログ・入力欄...) の見た目はここで決め、
 /// 画面側では `style:` を極力書かない。書くときもトークンだけを使う。
+/// アプリ全体の文字。
+///
+/// **部品のテーマで TextStyle を渡すときも必ず付ける。** ボタンなどは
+/// テーマの文字スタイルを丸ごと置き換えるので、付け忘れると端末の既定の
+/// フォントになり、Android では漢字が中国語の字形で出る (2026-12-11 に
+/// ボタンで発覚。test/app_theme_test.dart で検査)。
+const String kAppFontFamily = 'NotoSansJP';
+
 abstract final class AppTheme {
   static ThemeData get light => _build(AppColors.light, Brightness.light);
   static ThemeData get dark => _build(AppColors.dark, Brightness.dark);
@@ -51,7 +59,10 @@ abstract final class AppTheme {
     const buttonShape = RoundedRectangleBorder(
       borderRadius: AppRadius.buttonAll,
     );
-    const buttonText = TextStyle(fontWeight: AppWeight.semibold);
+    const buttonText = TextStyle(
+      fontFamily: kAppFontFamily,
+      fontWeight: AppWeight.semibold,
+    );
 
     return ThemeData(
       useMaterial3: true,
@@ -63,7 +74,7 @@ abstract final class AppTheme {
       // アプリ全体の既定フォントに指定する。
       // 個別に `fontFamily: 'Courier'` を指定している TextStyle (法務ページの
       // URL 表示等) はそのまま等幅フォント側にフォールバックする。
-      fontFamily: 'NotoSansJP',
+      fontFamily: kAppFontFamily,
       scaffoldBackgroundColor: c.page,
       canvasColor: c.page,
       dividerColor: c.border,
@@ -79,7 +90,7 @@ abstract final class AppTheme {
         iconTheme: IconThemeData(color: c.ink),
         actionsIconTheme: IconThemeData(color: c.ink),
         titleTextStyle: TextStyle(
-          fontFamily: 'NotoSansJP',
+          fontFamily: kAppFontFamily,
           fontSize: 20,
           fontWeight: AppWeight.bold,
           color: c.ink,
@@ -100,13 +111,13 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.sheetAll),
         titleTextStyle: TextStyle(
-          fontFamily: 'NotoSansJP',
+          fontFamily: kAppFontFamily,
           fontSize: 20,
           fontWeight: AppWeight.bold,
           color: c.ink,
         ),
         contentTextStyle: TextStyle(
-          fontFamily: 'NotoSansJP',
+          fontFamily: kAppFontFamily,
           fontSize: 15,
           height: 1.5,
           color: c.ink,
@@ -131,7 +142,10 @@ abstract final class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: c.ink,
-        contentTextStyle: TextStyle(color: c.inkInverse),
+        contentTextStyle: TextStyle(
+          fontFamily: kAppFontFamily,
+          color: c.inkInverse,
+        ),
         actionTextColor: c.accentSoft,
         behavior: SnackBarBehavior.floating,
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardAll),
@@ -178,8 +192,11 @@ abstract final class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: c.surfaceMuted,
-        labelStyle: TextStyle(color: c.inkSecondary),
-        hintStyle: TextStyle(color: c.inkMuted),
+        labelStyle: TextStyle(
+          fontFamily: kAppFontFamily,
+          color: c.inkSecondary,
+        ),
+        hintStyle: TextStyle(fontFamily: kAppFontFamily, color: c.inkMuted),
         border: OutlineInputBorder(
           borderRadius: AppRadius.cardAll,
           borderSide: BorderSide(color: c.border),
@@ -197,7 +214,7 @@ abstract final class AppTheme {
         backgroundColor: c.surfaceMuted,
         selectedColor: c.accentSoft,
         side: BorderSide(color: c.border),
-        labelStyle: TextStyle(color: c.ink),
+        labelStyle: TextStyle(fontFamily: kAppFontFamily, color: c.ink),
         shape: const RoundedRectangleBorder(borderRadius: AppRadius.chipAll),
       ),
       switchTheme: SwitchThemeData(
@@ -232,10 +249,11 @@ abstract final class AppTheme {
       ),
       dataTableTheme: DataTableThemeData(
         headingTextStyle: TextStyle(
+          fontFamily: kAppFontFamily,
           color: c.inkSecondary,
           fontWeight: AppWeight.semibold,
         ),
-        dataTextStyle: TextStyle(color: c.ink),
+        dataTextStyle: TextStyle(fontFamily: kAppFontFamily, color: c.ink),
         dividerThickness: 1,
       ),
       tooltipTheme: TooltipThemeData(
@@ -243,7 +261,7 @@ abstract final class AppTheme {
           color: c.ink,
           borderRadius: AppRadius.chipAll,
         ),
-        textStyle: TextStyle(color: c.inkInverse),
+        textStyle: TextStyle(fontFamily: kAppFontFamily, color: c.inkInverse),
       ),
     );
   }
