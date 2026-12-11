@@ -85,14 +85,20 @@ class RemoteInputService {
     });
   }
 
-  /// ボタンが押されたことを伝える (子機)。送った入力の ID を返す。
-  Future<String> sendCommand(String token, RemoteCommand cmd) async {
-    final ref = await _commands(token).add(<String, dynamic>{
+  /// 入力の ID を先に作る (子機)。
+  ///
+  /// **書き込みの完了を待ってから ID を知るのでは遅い。** Web では最初の
+  /// 書き込みの完了通知が数秒遅れることがあり、その間に親機の返事
+  /// (lastCommandId) が先に届いて見落としていた (2026-12-11 の実機確認)。
+  String newCommandId(String token) => _commands(token).doc().id;
+
+  /// ボタンが押されたことを伝える (子機)。[id] は [newCommandId] で作ったもの。
+  Future<void> sendCommand(String token, String id, RemoteCommand cmd) {
+    return _commands(token).doc(id).set(<String, dynamic>{
       ...cmd.toMap(),
       // 並べ替えに使う。子機の時計はずれているかもしれないのでサーバの時刻。
       'createdAt': FieldValue.serverTimestamp(),
     });
-    return ref.id;
   }
 }
 

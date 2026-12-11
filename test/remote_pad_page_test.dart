@@ -76,9 +76,12 @@ void main() {
           signIn: () async {},
           watchToken: (_) => tokenCtl.stream,
           watchMatch: (_) => matchCtl.stream,
-          send: (_, cmd) async {
+          newId: (_) => 'cmd${sent.length + 1}',
+          send: (_, id, cmd) async {
             sent.add(cmd);
-            return 'cmd${sent.length}';
+            // 書き込みの完了は返事より遅れることがある (Web の実際)。
+            // ここでは完了しないまま (返事だけで判定できることを確かめる)。
+            await Completer<void>().future;
           },
         ),
       ),
@@ -156,6 +159,24 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('remote-key-3')));
     await tester.pump();
     expect(sent, hasLength(2));
+  });
+
+  testWidgets('**書き込みの完了より先に親機の返事が届いても取りこぼさない**', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-4')));
+    await tester.pump();
+    // 書き込みの完了を待たずに返事が来る。
+    tokenCtl.add(
+      const RemoteTokenInfo(
+        liveId: 'live1234',
+        enabled: true,
+        lastCommandId: 'cmd1',
+        lastCommandApplied: true,
+      ),
+    );
+    await tester.pump();
+    expect(find.text('「4点」が入りました'), findsOneWidget);
   });
 
   testWidgets('親機が捨てたと返したら「入りませんでした」', (tester) async {

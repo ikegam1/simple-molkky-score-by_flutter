@@ -25,6 +25,7 @@ class RemotePadPage extends StatefulWidget {
     this.watchToken,
     this.watchMatch,
     this.send,
+    this.newId,
     this.signIn,
   });
 
@@ -33,7 +34,10 @@ class RemotePadPage extends StatefulWidget {
   /// 以下はテストで差し替える。省略時は Firestore を使う。
   final Stream<RemoteTokenInfo?> Function(String token)? watchToken;
   final Stream<LiveMatch?> Function(String liveId)? watchMatch;
-  final Future<String> Function(String token, RemoteCommand cmd)? send;
+  final Future<void> Function(String token, String id, RemoteCommand cmd)? send;
+
+  /// 入力の ID を作る (テストで差し替える)。
+  final String Function(String token)? newId;
 
   /// 匿名ログイン (テストで差し替える)。
   final Future<void> Function()? signIn;
@@ -60,9 +64,13 @@ class _RemotePadPageState extends State<RemotePadPage> {
       widget.watchMatch?.call(liveId) ??
       (_liveService ??= LiveMatchService()).watchLiveMatch(liveId);
 
-  Future<String> _sendCommand(String token, RemoteCommand cmd) =>
-      widget.send?.call(token, cmd) ??
-      (_remoteService ??= RemoteInputService()).sendCommand(token, cmd);
+  Future<void> _sendCommand(String token, String id, RemoteCommand cmd) =>
+      widget.send?.call(token, id, cmd) ??
+      (_remoteService ??= RemoteInputService()).sendCommand(token, id, cmd);
+
+  String _newCommandId(String token) =>
+      widget.newId?.call(token) ??
+      (_remoteService ??= RemoteInputService()).newCommandId(token);
 
   StreamSubscription<RemoteTokenInfo?>? _tokenSub;
   StreamSubscription<LiveMatch?>? _liveSub;
@@ -184,7 +192,9 @@ class _RemotePadPageState extends State<RemotePadPage> {
     );
     setState(() {
       _send = RemoteSendState.sending;
-      _sentId = null;
+      // **送る前に ID を決めて覚える。** 親機の返事が書き込みの完了より
+      // 先に届いても取りこぼさない。
+      _sentId = _newCommandId(widget.token);
       _sentLabel =
           type == RemoteCommandType.undo
               ? '取り消し'
@@ -196,13 +206,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
       setState(() => _send = RemoteSendState.notApplied);
     });
     try {
-      final id = await _sendCommand(widget.token, cmd);
-      if (!mounted) return;
-      setState(() {
-        _sentId = id;
-        // 返事が ID より先に届いていることもある。
-        _checkAck();
-      });
+      await _sendCommand(widget.token, _sentId!, cmd);
     } catch (_) {
       _applyTimer?.cancel();
       if (!mounted) return;
