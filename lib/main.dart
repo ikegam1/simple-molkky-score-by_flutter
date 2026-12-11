@@ -36,6 +36,10 @@ import 'ui/app_tokens.dart';
 import 'logic/theme_mode_pref.dart';
 import 'services/live_match_service.dart';
 import 'pages/live_display_page.dart';
+import 'pages/remote_pad_page.dart';
+import 'services/remote_input_service.dart';
+import 'logic/remote_input.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'utils/landscape_detector.dart';
 
 /// 中断した試合のスナップショットを置く SharedPreferences のキー。
@@ -150,9 +154,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.0+184';
+const String _kAppVersion = '2.0.1+185';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.0';
+const String _kDisplayVersion = 'v2.0.1';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -617,6 +621,7 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
 
   Locale? _locale;
   String? _liveIdFromUrl;
+  String? _remoteTokenFromUrl;
 
   @override
   void initState() {
@@ -630,6 +635,9 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
     // ハッシュベースルーティングを使用（HTTP 200を返すため）
     // 例: https://easy-molkky-score.ikegam1.com/#/live/abc123
     final fragment = Uri.base.fragment;
+    // 別のスマホから点数を入れるページ (#/remote/<合言葉>)。
+    // OBS 用の #/live/ とは別。
+    _remoteTokenFromUrl = parseRemoteToken(fragment);
     final pattern = RegExp(r'^/?live/([A-Za-z0-9]+)/?$');
     final match = pattern.firstMatch(fragment);
     if (match != null) {
@@ -657,6 +665,24 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
 
   @override
   Widget build(BuildContext context) {
+    if (_remoteTokenFromUrl != null) {
+      return MaterialApp(
+        title: 'Easy Molkky Score - 入力',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: _themeMode,
+        locale: _locale,
+        localizationsDelegates: const [
+          L10nDelegate(),
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('ja'), Locale('en')],
+        home: RemotePadPage(token: _remoteTokenFromUrl!),
+      );
+    }
     if (_liveIdFromUrl != null) {
       return MaterialApp(
         title: 'Easy Molkky Score - Live',
@@ -3414,6 +3440,28 @@ class _GameScreenState extends State<GameScreen>
   String? _liveId;
   bool _liveIssuing = false;
 
+  // ── 別のスマホ (子機) からの入力 ───────────────────────────
+  final RemoteInputService _remoteService = RemoteInputService();
+  String? _remoteToken;
+  bool _remoteEnabled = false;
+  bool _remoteIssuing = false;
+  StreamSubscription<List<QueryDocumentSnapshot<Map<String, dynamic>>>>?
+  _remoteSub;
+
+  /// 処理した入力の文書 ID。消し終わる前にもう一度届いても二重に入れない。
+  final Set<String> _remoteHandled = <String>{};
+
+  /// 入力の通し番号。投擲を入れるたび・取り消すたびに増やす。子機は
+  /// これを添えて送り、親機は合わないものを捨てる ([RemoteHostState.seq])。
+  int _inputSeq = 0;
+
+  /// 入力用 URL の期限。
+  DateTime? _remoteExpiresAt;
+
+  /// ライブ表示に最後に送った状態。変わったら送り直す (セットの確定待ち
+  /// など、個別に同期を呼んでいない変化も子機に届けるため)。
+  String? _lastLiveKey;
+
   // 横レイアウト判定をキーボード表示で揺らさないためのヘルパー
   final LandscapeDetector _landscapeDetector = LandscapeDetector();
 
@@ -3471,6 +3519,12 @@ class _GameScreenState extends State<GameScreen>
 
   @override
   void dispose() {
+    _remoteSub?.cancel();
+    // 画面を離れたら子機からの入力は受けない (受け手がいなくなるので)。
+    final token = _remoteToken;
+    if (token != null) {
+      unawaited(_remoteService.setEnabled(token, false).catchError((_) {}));
+    }
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _blinkController.dispose();
     _elapsedTimer?.cancel();
@@ -3905,6 +3959,7 @@ class _GameScreenState extends State<GameScreen>
     // 決着する入力だった場合に取り消せるよう、投げる前の状態を控えておく。
     final throwRollback = _captureThrowRollback();
     if (isSetFinished) return;
+    _inputSeq++;
     // 2 桁入力の待ちが残ったままだと、この投擲でターンが進んだ後に 1 が
     // 確定し、**次のプレイヤーの得点になってしまう**。キー以外の入力
     // (ミス・アノテーション・ピンのタップ) から来た場合もここを通るので、
@@ -4675,12 +4730,7 @@ class _GameScreenState extends State<GameScreen>
     if (confirmed != true || !mounted) return;
     setState(() => _liveIssuing = true);
     try {
-      final id = await _liveService.issueOrGetLiveId(
-        matchId: _liveMatchId,
-        match: widget.match,
-        currentPlayerIndex: currentPlayerIndex,
-        currentTurnInSet: currentTurnInSet,
-      );
+      final id = await _issueLiveId();
       if (!mounted) return;
       setState(() => _liveId = id);
       _showLiveUrlDialog(id);
@@ -4763,14 +4813,274 @@ class _GameScreenState extends State<GameScreen>
     if (liveId == null) return;
     // 非同期で実行（失敗してもUIをブロックしない）
     unawaited(
-      _liveService.updateLiveMatch(
+      _liveService
+          .updateLiveMatch(
+            liveId: liveId,
+            matchId: _liveMatchId,
+            match: widget.match,
+            currentPlayerIndex: currentPlayerIndex,
+            currentTurnInSet: currentTurnInSet,
+            isEnded: isEnded,
+            isSetFinished: isSetFinished,
+            ownerUid: FirebaseAuth.instance.currentUser?.uid,
+            inputSeq: _inputSeq,
+          )
+          .catchError((_) {}),
+    );
+  }
+
+  /// ライブ表示用の ID を発行する (見る用・入力用の共通)。
+  Future<String> _issueLiveId() async {
+    // **持ち主を書く。** ルールで「持ち主だけが書き換えられる」ようにする
+    // ため。匿名ログインがまだなら先に済ませる。
+    if (FirebaseAuth.instance.currentUser == null) {
+      await FirebaseAuth.instance.signInAnonymously();
+    }
+    return _liveService.issueOrGetLiveId(
+      matchId: _liveMatchId,
+      match: widget.match,
+      currentPlayerIndex: currentPlayerIndex,
+      currentTurnInSet: currentTurnInSet,
+      ownerUid: FirebaseAuth.instance.currentUser?.uid,
+    );
+  }
+
+  /// ライブ表示に送る状態が変わっていたら送る (build から呼ぶ)。
+  void _syncLiveIfChanged() {
+    if (_liveId == null) return;
+    final players = widget.match.players;
+    final current =
+        currentPlayerIndex >= 0 && currentPlayerIndex < players.length
+            ? players[currentPlayerIndex]
+            : null;
+    // 投擲者 (チーム戦) と通し番号も入れる。点や席が変わらない並べ替え
+    // でも子機に届くように (codex 指摘 2026-12-11)。
+    final key =
+        '${widget.match.currentSetIndex}/$currentTurnInSet/'
+        '$currentPlayerIndex/$isSetFinished/$_inputSeq/'
+        '${current?.currentThrower?.id}/${widget.match.isMatchOver}/'
+        '${players.map((p) => '${p.currentScore}:${p.consecutiveMisses}').join(',')}';
+    if (key == _lastLiveKey) return;
+    _lastLiveKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncLiveMatch();
+    });
+  }
+
+  // ── 別のスマホ (子機) からの入力 ───────────────────────────
+
+  RemoteHostState _remoteHostState() {
+    final players = widget.match.players;
+    final current =
+        currentPlayerIndex >= 0 && currentPlayerIndex < players.length
+            ? players[currentPlayerIndex]
+            : null;
+    return RemoteHostState(
+      setIndex: widget.match.currentSetIndex,
+      turn: currentTurnInSet,
+      playerIndex: currentPlayerIndex,
+      throwerId: current?.currentThrower?.id,
+      isSetFinished: isSetFinished,
+      isEnded: widget.match.isMatchOver,
+      waitingSecondDigit: _pendingOneTimer != null,
+      seq: _inputSeq,
+      // 親機の上にダイアログ (投げ順の変更・設定など) が開いている。
+      hostDialogOpen: !(ModalRoute.of(context)?.isCurrent ?? true),
+    );
+  }
+
+  void _onRemoteCommands(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    final token = _remoteToken;
+    if (!mounted || token == null) return;
+    for (final doc in docs) {
+      if (!_remoteHandled.add(doc.id)) continue;
+      var applied = false;
+      // 受け付けを止めている間に届いたものは入れない。
+      final cmd = _remoteEnabled ? RemoteCommand.fromMap(doc.data()) : null;
+      if (cmd != null) {
+        // **状態はその都度読み直す。** 1 件入れるとターンが進むので、
+        // 同時に届いた 2 件目は「古い」として捨てられる。
+        final decision = decideRemoteCommand(cmd, _remoteHostState());
+        switch (decision) {
+          case RemoteDecision.applyScore:
+            _submitScoreKey(cmd.value);
+          case RemoteDecision.applyUndo:
+            _undo();
+          case RemoteDecision.stale:
+          case RemoteDecision.busy:
+          case RemoteDecision.nothingToUndo:
+            break;
+        }
+        applied =
+            decision == RemoteDecision.applyScore ||
+            decision == RemoteDecision.applyUndo;
+      }
+      // 子機に結果を返す (入れた / 捨てた)。
+      unawaited(
+        _remoteService.ack(token, doc.id, applied: applied).catchError((_) {}),
+      );
+      unawaited(_remoteService.deleteCommand(token, doc.id).catchError((_) {}));
+    }
+  }
+
+  Future<void> _onRemoteButtonTap() async {
+    final expires = _remoteExpiresAt;
+    if (_remoteToken != null &&
+        expires != null &&
+        expires.isAfter(DateTime.now())) {
+      _showRemoteDialog();
+      return;
+    }
+    // 期限が切れていたら作り直す (古い URL は使えない)。
+    await _remoteSub?.cancel();
+    _remoteSub = null;
+    setState(() => _remoteIssuing = true);
+    try {
+      final liveId = _liveId ?? await _issueLiveId();
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) throw StateError('ログインできませんでした');
+      final expiresAt = DateTime.now().add(const Duration(hours: 24));
+      final token = await _remoteService.issueToken(
         liveId: liveId,
-        matchId: _liveMatchId,
-        match: widget.match,
-        currentPlayerIndex: currentPlayerIndex,
-        currentTurnInSet: currentTurnInSet,
-        isEnded: isEnded,
-      ),
+        ownerUid: uid,
+        expiresAt: expiresAt,
+      );
+      if (!mounted) return;
+      setState(() {
+        _liveId = liveId;
+        _remoteToken = token;
+        _remoteExpiresAt = expiresAt;
+        _remoteEnabled = true;
+      });
+      _syncLiveMatch();
+      _remoteSub = _remoteService
+          .watchCommands(token)
+          .listen(_onRemoteCommands, onError: (_) {});
+      _showRemoteDialog();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('入力用URLの発行に失敗しました: $e')));
+    } finally {
+      if (mounted) setState(() => _remoteIssuing = false);
+    }
+  }
+
+  void _showRemoteDialog() {
+    final token = _remoteToken;
+    if (token == null) return;
+    final url = remoteInputUrl(token);
+    showDialog<void>(
+      context: context,
+      builder:
+          (ctx) => StatefulBuilder(
+            builder:
+                (ctx, setLocal) => AlertDialog(
+                  title: const Text('別のスマホから入力'),
+                  content: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const Text(
+                          'この QR を別のスマホで読むと、そのスマホから点数を'
+                          '入れられます。',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                        const SizedBox(height: AppSpace.md),
+                        Center(
+                          // QR は明暗に関係なく白地に黒 (読み取りやすさのため)。
+                          child: Container(
+                            color: FixedColors.qrBackground,
+                            padding: const EdgeInsets.all(AppSpace.sm),
+                            child: QrImageView(
+                              data: url,
+                              size: 200,
+                              backgroundColor: FixedColors.qrBackground,
+                              eyeStyle: const QrEyeStyle(
+                                eyeShape: QrEyeShape.square,
+                                color: FixedColors.qrForeground,
+                              ),
+                              dataModuleStyle: const QrDataModuleStyle(
+                                dataModuleShape: QrDataModuleShape.square,
+                                color: FixedColors.qrForeground,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpace.md),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpace.sm,
+                            vertical: AppSpace.xs + 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: context.colors.surfaceSunken,
+                            borderRadius: AppRadius.chipAll,
+                            border: Border.all(color: context.colors.border),
+                          ),
+                          child: SelectableText(
+                            url,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontFamily: 'Courier',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpace.sm),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('入力を受け付ける'),
+                          value: _remoteEnabled,
+                          onChanged: (v) {
+                            setState(() => _remoteEnabled = v);
+                            setLocal(() {});
+                            unawaited(
+                              _remoteService
+                                  .setEnabled(token, v)
+                                  .catchError((_) {}),
+                            );
+                          },
+                        ),
+                        Text(
+                          '※ この URL を知っている人は誰でも点数を入れられます。'
+                          '見せる相手に気をつけてください。\n'
+                          '※ OBS 用の「ライブ表示 URL」とは別の URL です。'
+                          'OBS には入力用ではなくライブ表示の URL を使ってください。\n'
+                          '※ この試合の画面を閉じると受け付けを止めます。',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: context.colors.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  actions: <Widget>[
+                    TextButton.icon(
+                      icon: const Icon(Icons.copy, size: 18),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: url));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('入力用URLをコピーしました'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      label: const Text('URLをコピー'),
+                    ),
+                    TextButton(
+                      autofocus: true,
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('閉じる'),
+                    ),
+                  ],
+                ),
+          ),
     );
   }
 
@@ -5188,6 +5498,7 @@ class _GameScreenState extends State<GameScreen>
       _showOrderChangeForCurrentSet();
       return;
     }
+    _inputSeq++;
     setState(() {
       // **直前に投げた人を探す。** 失格して投げていない人は飛ばし、
       // 先頭より前に戻ったら前のターンへ (lib/logic/turn_order.dart)。
@@ -6518,6 +6829,8 @@ class _GameScreenState extends State<GameScreen>
 
   @override
   Widget build(BuildContext context) {
+    // 子機 (入力用ページ) とライブ表示に、いまの状態を届ける。
+    _syncLiveIfChanged();
     final t = L10n.of(context);
     if (widget.match.players.isEmpty)
       return Scaffold(
@@ -6652,6 +6965,18 @@ class _GameScreenState extends State<GameScreen>
                 color: _liveId != null ? context.colors.danger : null,
               ),
               onPressed: _liveIssuing ? null : _onLiveButtonTap,
+            ),
+            // 別のスマホから点数を入れる (入力用 QR / URL)。
+            IconButton(
+              tooltip: '別のスマホから入力',
+              icon: Icon(
+                Icons.phonelink_ring_outlined,
+                color:
+                    (_remoteToken != null && _remoteEnabled)
+                        ? context.colors.accent
+                        : null,
+              ),
+              onPressed: _remoteIssuing ? null : _onRemoteButtonTap,
             ),
             // **文字を出さない。** 「戦績確認」の 4 文字が AppBar の幅を
             // 食っていた (ユーザ要望 2026-11-30)。意味は tooltip に残す。

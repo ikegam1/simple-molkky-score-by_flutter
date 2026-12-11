@@ -9,12 +9,16 @@ class LivePlayer {
   final List<int> recentThrows;
   final bool isDisqualified;
 
+  /// 連続ミスの数 (入力用ページで ☠ を出すため)。古い文書には無いので 0。
+  final int consecutiveMisses;
+
   const LivePlayer({
     required this.name,
     required this.currentScore,
     required this.setsWon,
     required this.recentThrows,
     required this.isDisqualified,
+    this.consecutiveMisses = 0,
   });
 
   Map<String, dynamic> toMap() => {
@@ -23,6 +27,7 @@ class LivePlayer {
     'setsWon': setsWon,
     'recentThrows': recentThrows,
     'isDisqualified': isDisqualified,
+    'consecutiveMisses': consecutiveMisses,
   };
 
   factory LivePlayer.fromMap(Map<String, dynamic> map) => LivePlayer(
@@ -35,6 +40,7 @@ class LivePlayer {
             .toList() ??
         const [],
     isDisqualified: (map['isDisqualified'] as bool?) ?? false,
+    consecutiveMisses: (map['consecutiveMisses'] as num?)?.toInt() ?? 0,
   );
 
   factory LivePlayer.fromPlayer(Player p) {
@@ -48,6 +54,7 @@ class LivePlayer {
       setsWon: p.setsWon,
       recentThrows: history.sublist(start),
       isDisqualified: p.isDisqualified,
+      consecutiveMisses: p.consecutiveMisses,
     );
   }
 }
@@ -64,6 +71,22 @@ class LiveMatch {
   final DateTime createdAt;
   final DateTime expiresAt;
 
+  /// セットの確定待ち (親機で確認ダイアログを出している)。
+  /// 入力用ページはこの間ボタンを止める。古い文書には無いので false。
+  final bool isSetFinished;
+
+  /// チーム戦で次に投げるメンバー。個人戦・古い文書では null。
+  final String? currentThrowerId;
+  final String? currentThrowerName;
+
+  /// この文書を作った端末の uid。**書き換えはこの人だけ** (ルールで制限)。
+  /// 古いアプリが作った文書には無い。
+  final String? ownerUid;
+
+  /// 親機の入力の通し番号 (投擲・取り消しのたびに増える)。
+  /// 入力用ページはこれを添えて送る。古い文書には無いので 0。
+  final int inputSeq;
+
   const LiveMatch({
     required this.liveId,
     required this.matchId,
@@ -75,6 +98,11 @@ class LiveMatch {
     required this.isEnded,
     required this.createdAt,
     required this.expiresAt,
+    this.isSetFinished = false,
+    this.currentThrowerId,
+    this.currentThrowerName,
+    this.ownerUid,
+    this.inputSeq = 0,
   });
 
   MatchType get matchType {
@@ -112,6 +140,11 @@ class LiveMatch {
     'isEnded': isEnded,
     'createdAt': Timestamp.fromDate(createdAt),
     'expiresAt': Timestamp.fromDate(expiresAt),
+    'isSetFinished': isSetFinished,
+    'currentThrowerId': currentThrowerId,
+    'currentThrowerName': currentThrowerName,
+    if (ownerUid != null) 'ownerUid': ownerUid,
+    'inputSeq': inputSeq,
   };
 
   factory LiveMatch.fromMap(Map<String, dynamic> map) => LiveMatch(
@@ -133,5 +166,10 @@ class LiveMatch {
     expiresAt:
         (map['expiresAt'] as Timestamp?)?.toDate() ??
         DateTime.now().add(const Duration(hours: 24)),
+    isSetFinished: (map['isSetFinished'] as bool?) ?? false,
+    currentThrowerId: map['currentThrowerId'] as String?,
+    currentThrowerName: map['currentThrowerName'] as String?,
+    ownerUid: map['ownerUid'] as String?,
+    inputSeq: (map['inputSeq'] as num?)?.toInt() ?? 0,
   );
 }

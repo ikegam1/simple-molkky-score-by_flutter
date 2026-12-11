@@ -1,7 +1,7 @@
 name: simple_molkky_score
 description: "A simple Molkky scoreboard app."
 publish_to: 'none'
-version: 2.0.0+184
+version: 2.0.1+185
 
 environment:
   sdk: ^3.7.0
@@ -49,6 +49,7 @@ dependencies:
   # Google Play In-App Review を促す。Play 側で再表示 quota を throttle
   # するため、アプリ側は 3 試合閾値のみを管理する。
   in_app_review: ^2.0.10
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

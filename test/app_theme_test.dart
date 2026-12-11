@@ -118,6 +118,62 @@ void main() {
     expect(got.page, AppColors.dark.page);
   });
 
+  // **部品の文字も日本語フォントで描く。** ボタンなどはテーマの文字
+  // スタイルを丸ごと置き換えるので、フォント名を付け忘れると端末の既定の
+  // フォントになり、Android では漢字が中国語の字形で出る。
+  for (final theme
+      in <String, ThemeData>{
+        'ライト': AppTheme.light,
+        'ダーク': AppTheme.dark,
+      }.entries) {
+    test('${theme.key}: 部品の文字スタイルがすべて日本語フォント', () {
+      final t = theme.value;
+      final styles = <String, TextStyle?>{
+        'ElevatedButton': t.elevatedButtonTheme.style?.textStyle?.resolve({}),
+        'FilledButton': t.filledButtonTheme.style?.textStyle?.resolve({}),
+        'OutlinedButton': t.outlinedButtonTheme.style?.textStyle?.resolve({}),
+        'TextButton': t.textButtonTheme.style?.textStyle?.resolve({}),
+        'AppBar': t.appBarTheme.titleTextStyle,
+        'Dialog title': t.dialogTheme.titleTextStyle,
+        'Dialog content': t.dialogTheme.contentTextStyle,
+        'SnackBar': t.snackBarTheme.contentTextStyle,
+        'Input label': t.inputDecorationTheme.labelStyle,
+        'Input hint': t.inputDecorationTheme.hintStyle,
+        'Chip': t.chipTheme.labelStyle,
+        'DataTable heading': t.dataTableTheme.headingTextStyle,
+        'DataTable data': t.dataTableTheme.dataTextStyle,
+        'Tooltip': t.tooltipTheme.textStyle,
+      };
+      for (final e in styles.entries) {
+        expect(e.value?.fontFamily, kAppFontFamily, reason: e.key);
+      }
+    });
+  }
+
+  testWidgets('ボタンの文字が実際に日本語フォントで描かれる', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+          body: Column(
+            children: <Widget>[
+              ElevatedButton(onPressed: () {}, child: const Text('直近')),
+              TextButton(onPressed: () {}, child: const Text('閉じる')),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final label in <String>['直近', '閉じる']) {
+      final element = tester.element(find.text(label));
+      expect(
+        DefaultTextStyle.of(element).style.fontFamily,
+        kAppFontFamily,
+        reason: label,
+      );
+    }
+  });
+
   group('画面の明暗の設定', () {
     test('未設定・読めない値はライト', () {
       expect(parseThemeMode(null), ThemeMode.light);
