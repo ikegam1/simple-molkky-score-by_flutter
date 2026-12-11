@@ -30,6 +30,10 @@ import 'logic/score_label.dart';
 import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
 import 'widgets/match_result_card.dart';
+import 'ui/app_colors.dart';
+import 'ui/app_theme.dart';
+import 'ui/app_tokens.dart';
+import 'logic/theme_mode_pref.dart';
 import 'services/live_match_service.dart';
 import 'pages/live_display_page.dart';
 import 'utils/landscape_detector.dart';
@@ -146,9 +150,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '1.17.18+183';
+const String _kAppVersion = '1.17.19+184';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v1.17.18';
+const String _kDisplayVersion = 'v1.17.19';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -333,6 +337,9 @@ class L10n {
       'next_challenge': 'Next Challenge',
       'back_to_top': 'Back to Top',
       'help_title': 'How to Play',
+      'theme_light': 'Display: Light',
+      'theme_dark': 'Display: Dark',
+      'theme_system': 'Display: Match device',
       'pts': 'pts',
       'annotation_tip_title': 'Tips',
       'annotation_tip_circle': 'Re-tap within 0.3s → ◯ (single-pin shot)',
@@ -477,6 +484,9 @@ class L10n {
       'next_challenge': '次のチャレンジへ',
       'back_to_top': 'トップへ',
       'help_title': '使い方',
+      'theme_light': '画面: ライト',
+      'theme_dark': '画面: ダーク',
+      'theme_system': '画面: 端末に合わせる',
       'pts': '点',
       'annotation_tip_title': 'Tips',
       'annotation_tip_circle': '再タップ（0.3秒以内に同じボタン）→ ◯囲み（単品狙い成功）',
@@ -564,20 +574,47 @@ void main() async {
       ),
     );
   }
-  runApp(const EasyMolkkyApp());
+  // **画面の明暗は runApp より前に読む。** 後から読むと、ダークを選んだ
+  // 人の起動直後に一瞬ライトが出る。
+  ThemeMode themeMode = ThemeMode.light;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    themeMode = parseThemeMode(prefs.getString(kThemeModePrefsKey));
+  } catch (_) {}
+  runApp(EasyMolkkyApp(initialThemeMode: themeMode));
 }
 
 class EasyMolkkyApp extends StatefulWidget {
-  const EasyMolkkyApp({super.key});
+  const EasyMolkkyApp({super.key, this.initialThemeMode = ThemeMode.light});
+
+  /// 起動時の画面の明暗 (保存済みの設定)。
+  final ThemeMode initialThemeMode;
 
   static _EasyMolkkyAppState of(BuildContext context) =>
       context.findAncestorStateOfType<_EasyMolkkyAppState>()!;
+
+  /// アプリの外 (テストで画面だけを組んだとき) では null。
+  static _EasyMolkkyAppState? maybeOf(BuildContext context) =>
+      context.findAncestorStateOfType<_EasyMolkkyAppState>();
 
   @override
   State<EasyMolkkyApp> createState() => _EasyMolkkyAppState();
 }
 
 class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
+  late ThemeMode _themeMode = widget.initialThemeMode;
+
+  ThemeMode get themeMode => _themeMode;
+
+  /// 画面の明暗を切り替えて保存する。
+  Future<void> setThemeMode(ThemeMode mode) async {
+    setState(() => _themeMode = mode);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(kThemeModePrefsKey, themeModeToPref(mode));
+    } catch (_) {}
+  }
+
   Locale? _locale;
   String? _liveIdFromUrl;
 
@@ -624,16 +661,10 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
       return MaterialApp(
         title: 'Easy Molkky Score - Live',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          primarySwatch: Colors.blue,
-          useMaterial3: true,
+        // ライブ表示 (配信に重ねて使う) はテーマを切り替えない。背景は透明。
+        theme: AppTheme.light.copyWith(
           scaffoldBackgroundColor: Colors.transparent,
           canvasColor: Colors.transparent,
-          // CJK 統合漢字 (「直」「近」など) が中国語字形にフォールバック
-          // する問題を防ぐため、日本語グリフを明示的に持つ Noto Sans JP
-          // をアプリ全体の既定フォントに指定する。個別に
-          // `fontFamily: 'Courier'` を指定している TextStyle は等幅にフォールバック。
-          fontFamily: 'NotoSansJP',
         ),
         locale: _locale,
         localizationsDelegates: const [
@@ -648,15 +679,10 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
     }
     return MaterialApp(
       title: 'Easy Molkky Score',
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-        useMaterial3: true,
-        // CJK 統合漢字 (「直」「近」など) が中国語字形にフォールバックする
-        // 問題を防ぐため、日本語グリフを明示的に持つ Noto Sans JP を
-        // アプリ全体の既定フォントに指定する。個別に `fontFamily: 'Courier'`
-        // を指定している TextStyle は等幅にフォールバック。
-        fontFamily: 'NotoSansJP',
-      ),
+      // 見た目はデザインシステム (lib/ui/) で決める。画面側で色を直書きしない。
+      theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
+      themeMode: _themeMode,
       locale: _locale,
       localizationsDelegates: const [
         L10nDelegate(),
@@ -838,9 +864,9 @@ class _SetupScreenState extends State<SetupScreen> {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: Colors.amber.shade50,
+        color: context.colors.warningSoft,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.amber.shade300),
+        border: Border.all(color: context.colors.warningBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -848,15 +874,15 @@ class _SetupScreenState extends State<SetupScreen> {
         children: <Widget>[
           Row(
             children: <Widget>[
-              const Icon(Icons.history, color: Colors.orange, size: 20),
+              Icon(Icons.history, color: context.colors.warning, size: 20),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   '中断された試合があります ($elapsedLabel)',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
-                    color: Colors.brown,
+                    color: context.colors.warningInk,
                   ),
                 ),
               ),
@@ -865,7 +891,7 @@ class _SetupScreenState extends State<SetupScreen> {
           const SizedBox(height: 2),
           Text(
             'プレイヤー: $playerNames / セット ${snap.match.currentSetIndex}',
-            style: const TextStyle(fontSize: 11, color: Colors.brown),
+            style: TextStyle(fontSize: 11, color: context.colors.warningInk),
           ),
           const SizedBox(height: 6),
           Row(
@@ -876,17 +902,20 @@ class _SetupScreenState extends State<SetupScreen> {
                   icon: const Icon(Icons.play_arrow, size: 18),
                   label: Text(L10n.of(context).get('resume_paused_match')),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange,
-                    foregroundColor: Colors.white,
+                    backgroundColor: context.colors.warning,
+                    foregroundColor: context.colors.onWarning,
                   ),
                 ),
               ),
               const SizedBox(width: 6),
               TextButton(
                 onPressed: _discardResumable,
-                child: const Text(
+                child: Text(
                   '破棄',
-                  style: TextStyle(fontSize: 12, color: Colors.brown),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.colors.warningInk,
+                  ),
                 ),
               ),
             ],
@@ -1229,15 +1258,15 @@ class _SetupScreenState extends State<SetupScreen> {
     final entered = _registeredPlayers.map((p) => p.name);
     final linkStyle = TextStyle(
       fontSize: 13,
-      color: Colors.grey.shade700,
+      color: context.colors.inkSecondary,
       decoration: TextDecoration.underline,
-      decorationColor: Colors.grey.shade400,
+      decorationColor: context.colors.borderStrong,
     );
     final doneStyle = TextStyle(
       fontSize: 13,
-      color: Colors.grey.shade400,
+      color: context.colors.borderStrong,
       decoration: TextDecoration.lineThrough,
-      decorationColor: Colors.grey.shade300,
+      decorationColor: context.colors.border,
     );
     return Padding(
       padding: const EdgeInsets.only(top: 14),
@@ -1247,7 +1276,7 @@ class _SetupScreenState extends State<SetupScreen> {
           const Divider(height: 14),
           Text(
             t.get('regular_players'),
-            style: const TextStyle(fontSize: 12, color: Colors.grey),
+            style: TextStyle(fontSize: 12, color: context.colors.inkMuted),
           ),
           const SizedBox(height: 6),
           if (_regularPlayers.isEmpty)
@@ -1282,7 +1311,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Text(
                       t.get('regular_manage'),
-                      style: linkStyle.copyWith(color: Colors.grey.shade600),
+                      style: linkStyle.copyWith(color: context.colors.inkMuted),
                     ),
                   ),
                 ),
@@ -1619,7 +1648,7 @@ class _SetupScreenState extends State<SetupScreen> {
                               suffixIcon: IconButton(
                                 onPressed: _add,
                                 icon: const Icon(Icons.add_circle),
-                                color: Colors.blueAccent,
+                                color: context.colors.accent,
                               ),
                             ),
                             onSubmitted: (_) => _add(),
@@ -1648,9 +1677,9 @@ class _SetupScreenState extends State<SetupScreen> {
                                 'player_entry_added',
                                 args: {'n': '${_registeredPlayers.length}'},
                               ),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: Colors.grey,
+                                color: context.colors.inkMuted,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -1790,7 +1819,7 @@ class _SetupScreenState extends State<SetupScreen> {
                         Icon(
                           Icons.history,
                           size: dense ? 14 : 16,
-                          color: Colors.grey.shade500,
+                          color: context.colors.inkMuted,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1814,7 +1843,7 @@ class _SetupScreenState extends State<SetupScreen> {
                             child: Icon(
                               Icons.delete_outline,
                               size: dense ? 14 : 16,
-                              color: Colors.grey.shade400,
+                              color: context.colors.borderStrong,
                             ),
                           ),
                         ),
@@ -1875,21 +1904,27 @@ class _SetupScreenState extends State<SetupScreen> {
                 ElevatedButton.icon(
                   onPressed: () => Navigator.pop(ctx, 'apple'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    foregroundColor: Colors.white,
+                    backgroundColor: FixedColors.appleBrand,
+                    foregroundColor: FixedColors.onBrand,
                   ),
                   icon: const Icon(Icons.apple, size: 18),
                   label: const Text('Appleでログイン'),
                 ),
               ElevatedButton.icon(
                 onPressed: () => Navigator.pop(ctx, 'google'),
+                // Google の白いボタン (明暗どちらの画面でも読める)。
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4285F4),
-                  foregroundColor: Colors.white,
+                  backgroundColor: FixedColors.googleButton,
+                  foregroundColor: FixedColors.googleButtonInk,
+                  side: const BorderSide(color: FixedColors.googleButtonBorder),
                 ),
                 icon: const Text(
                   'G',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  style: TextStyle(
+                    color: FixedColors.googleBrand,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
                 ),
                 label: const Text('Googleでログイン'),
               ),
@@ -1941,9 +1976,9 @@ class _SetupScreenState extends State<SetupScreen> {
       setState(() => _isGoogleLinked = true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text('Googleアカウントと連携しました！'),
-            backgroundColor: Colors.green,
+            backgroundColor: context.colors.success,
           ),
         );
       }
@@ -1972,9 +2007,9 @@ class _SetupScreenState extends State<SetupScreen> {
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text('Googleアカウントでログインし、戦歴をマージしました！'),
-              backgroundColor: Colors.green,
+              backgroundColor: context.colors.success,
             ),
           );
         }
@@ -2014,9 +2049,9 @@ class _SetupScreenState extends State<SetupScreen> {
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text('Googleアカウントと連携しました！'),
-            backgroundColor: Colors.green,
+            backgroundColor: context.colors.success,
           ),
         );
       }
@@ -2054,9 +2089,9 @@ class _SetupScreenState extends State<SetupScreen> {
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text('Googleアカウントでログインしました！'),
-              backgroundColor: Colors.green,
+              backgroundColor: context.colors.success,
             ),
           );
         }
@@ -2157,9 +2192,9 @@ class _SetupScreenState extends State<SetupScreen> {
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text('Appleアカウントでログインしました！'),
-            backgroundColor: Colors.green,
+            backgroundColor: context.colors.success,
           ),
         );
       }
@@ -2281,7 +2316,9 @@ class _SetupScreenState extends State<SetupScreen> {
                 child: const Text('キャンセル'),
               ),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                style: FilledButton.styleFrom(
+                  backgroundColor: context.colors.danger,
+                ),
                 onPressed: () => Navigator.pop(ctx, true),
                 child: const Text('削除する'),
               ),
@@ -2320,9 +2357,9 @@ class _SetupScreenState extends State<SetupScreen> {
         _isAppleLinked = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('アカウントと関連データを削除しました'),
-          backgroundColor: Colors.green,
+          backgroundColor: context.colors.success,
           duration: Duration(seconds: 4),
         ),
       );
@@ -2446,7 +2483,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   void _showError(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: Colors.redAccent),
+      SnackBar(content: Text(msg), backgroundColor: context.colors.danger),
     );
   }
 
@@ -2694,6 +2731,8 @@ class _SetupScreenState extends State<SetupScreen> {
           ),
         ),
         actions: [
+          // 画面の明暗。押すたびに ライト → ダーク → 端末に合わせる と回る。
+          _ThemeModeButton(),
           IconButton(
             // 連携済 (Google or Apple) は緑、未連携は青。
             icon: Icon(
@@ -2701,8 +2740,8 @@ class _SetupScreenState extends State<SetupScreen> {
               size: 22,
               color:
                   (_isGoogleLinked || _isAppleLinked)
-                      ? Colors.green
-                      : const Color(0xFF4285F4),
+                      ? context.colors.success
+                      : context.colors.google,
             ),
             onPressed: _showGoogleSignInDialog,
             tooltip:
@@ -2762,10 +2801,10 @@ class _SetupScreenState extends State<SetupScreen> {
                   const SizedBox(height: 20),
                   Text(
                     t.get('app_title'),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 28,
                       fontWeight: FontWeight.bold,
-                      color: Colors.blueAccent,
+                      color: context.colors.accent,
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -2837,7 +2876,8 @@ class _SetupScreenState extends State<SetupScreen> {
                               child: Text(
                                 e.value,
                                 style: TextStyle(
-                                  color: enabled ? null : Colors.grey,
+                                  color:
+                                      enabled ? null : context.colors.inkMuted,
                                 ),
                               ),
                             );
@@ -2952,13 +2992,17 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                   ElevatedButton(
                     onPressed: _registeredPlayers.isEmpty ? null : _startMatch,
+                    // 色はテーマ (塗りの主ボタン) に任せる。押せないときの
+                    // 色もテーマ側で読める組み合わせにしてある。
                     style: ElevatedButton.styleFrom(
                       minimumSize: const Size(double.infinity, 50),
-                      backgroundColor: Colors.blue,
                     ),
                     child: Text(
                       t.get('start_game'),
-                      style: const TextStyle(color: Colors.white, fontSize: 18),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: AppWeight.bold,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -3001,10 +3045,10 @@ class _SetupScreenState extends State<SetupScreen> {
                 children: [
                   Text(
                     t.get('app_title'),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
-                      color: Colors.blueAccent,
+                      color: context.colors.accent,
                     ),
                     textAlign: TextAlign.center,
                   ),
@@ -3089,7 +3133,10 @@ class _SetupScreenState extends State<SetupScreen> {
                                       child: Text(
                                         e.value,
                                         style: TextStyle(
-                                          color: enabled ? null : Colors.grey,
+                                          color:
+                                              enabled
+                                                  ? null
+                                                  : context.colors.inkMuted,
                                           fontSize: 13,
                                         ),
                                       ),
@@ -3203,13 +3250,17 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                   ElevatedButton(
                     onPressed: _registeredPlayers.isEmpty ? null : _startMatch,
+                    // 色はテーマ (塗りの主ボタン) に任せる。押せないときの
+                    // 色もテーマ側で読める組み合わせにしてある。
                     style: ElevatedButton.styleFrom(
                       minimumSize: const Size(double.infinity, 44),
-                      backgroundColor: Colors.blue,
                     ),
                     child: Text(
                       t.get('start_game'),
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: AppWeight.bold,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -4025,7 +4076,7 @@ class _GameScreenState extends State<GameScreen>
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text('${player.name} は 3 ミスで失格しました ☠☠☠'),
-              backgroundColor: Colors.red.shade700,
+              backgroundColor: context.colors.dangerInk,
               behavior: SnackBarBehavior.floating,
               duration: const Duration(seconds: 4),
             ),
@@ -4413,7 +4464,7 @@ class _GameScreenState extends State<GameScreen>
     showDialog(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black87,
+      barrierColor: FixedColors.modalBarrier,
       builder:
           (ctx) => StatefulBuilder(
             builder: (context, setDialogState) {
@@ -4474,7 +4525,7 @@ class _GameScreenState extends State<GameScreen>
                   if (_prevSetSnapshot != null)
                     TextButton(
                       style: TextButton.styleFrom(
-                        foregroundColor: Colors.orange[700],
+                        foregroundColor: context.colors.warningInk,
                       ),
                       onPressed: () {
                         Navigator.pop(ctx);
@@ -4665,9 +4716,9 @@ class _GameScreenState extends State<GameScreen>
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade100,
+                    color: context.colors.surfaceSunken,
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: Colors.grey.shade300),
+                    border: Border.all(color: context.colors.border),
                   ),
                   child: SelectableText(
                     url,
@@ -4675,9 +4726,12 @@ class _GameScreenState extends State<GameScreen>
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   '※ URLを知っている人は誰でも閲覧できます。\n※ 試合終了から24時間後に自動削除されます。',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: context.colors.inkMuted,
+                  ),
                 ),
               ],
             ),
@@ -5089,7 +5143,7 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  static Widget _tipRow(String icon, String gesture, String meaning) {
+  Widget _tipRow(String icon, String gesture, String meaning) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
@@ -5102,7 +5156,7 @@ class _GameScreenState extends State<GameScreen>
           Expanded(
             child: RichText(
               text: TextSpan(
-                style: const TextStyle(fontSize: 12, color: Colors.black87),
+                style: TextStyle(fontSize: 12, color: context.colors.ink),
                 children: [
                   TextSpan(
                     text: gesture,
@@ -5283,10 +5337,10 @@ class _GameScreenState extends State<GameScreen>
               children: [
                 Text(
                   t.get('consecutive_success', args: {'n': '$n'}),
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
-                    color: Colors.blueAccent,
+                    color: context.colors.accent,
                   ),
                 ),
               ],
@@ -5661,7 +5715,7 @@ class _GameScreenState extends State<GameScreen>
     showDialog(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black87,
+      barrierColor: FixedColors.modalBarrier,
       builder:
           (ctx) => StatefulBuilder(
             builder: (context, setDialogState) {
@@ -5696,7 +5750,10 @@ class _GameScreenState extends State<GameScreen>
                     ],
                     Text(
                       t.get('reorder_hint'),
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.colors.inkMuted,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Container(
@@ -5766,7 +5823,9 @@ class _GameScreenState extends State<GameScreen>
                   // (`_saveSetSnapshot` をこのダイアログの直前で
                   // 取っているので、そのまま巻き戻せる)。
                   TextButton(
-                    style: TextButton.styleFrom(foregroundColor: Colors.red),
+                    style: TextButton.styleFrom(
+                      foregroundColor: context.colors.danger,
+                    ),
                     onPressed: () {
                       Navigator.pop(ctx);
                       _undoToPreviousSet();
@@ -5844,7 +5903,7 @@ class _GameScreenState extends State<GameScreen>
       children: <Widget>[
         Text(
           t.get('extend_sets'),
-          style: const TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: context.colors.inkMuted),
         ),
         const SizedBox(width: 8),
         IconButton(
@@ -5863,7 +5922,7 @@ class _GameScreenState extends State<GameScreen>
           style: TextStyle(
             fontSize: 16,
             fontWeight: FontWeight.bold,
-            color: changed ? Colors.orange[800] : null,
+            color: changed ? context.colors.warningInk : null,
           ),
         ),
         IconButton(
@@ -5948,7 +6007,7 @@ class _GameScreenState extends State<GameScreen>
     showDialog(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black87,
+      barrierColor: FixedColors.modalBarrier,
       builder:
           (ctx) => AlertDialog(
             title: Text(
@@ -6037,7 +6096,7 @@ class _GameScreenState extends State<GameScreen>
     showDialog(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black87,
+      barrierColor: FixedColors.modalBarrier,
       builder:
           (ctx) => StatefulBuilder(
             builder: (context, setDialogState) {
@@ -6072,7 +6131,10 @@ class _GameScreenState extends State<GameScreen>
                     ],
                     Text(
                       t.get('reorder_hint'),
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.colors.inkMuted,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     SizedBox(
@@ -6142,7 +6204,9 @@ class _GameScreenState extends State<GameScreen>
                   // (`_saveSetSnapshot` をこのダイアログの直前で
                   // 取っているので、そのまま巻き戻せる)。
                   TextButton(
-                    style: TextButton.styleFrom(foregroundColor: Colors.red),
+                    style: TextButton.styleFrom(
+                      foregroundColor: context.colors.danger,
+                    ),
                     onPressed: () {
                       Navigator.pop(ctx);
                       _undoToPreviousSet();
@@ -6267,7 +6331,7 @@ class _GameScreenState extends State<GameScreen>
     return TextStyle(
       fontSize: 16,
       fontWeight: isLeader ? FontWeight.w800 : FontWeight.w500,
-      color: isLeader ? Colors.indigo : Colors.black87,
+      color: isLeader ? context.colors.info : context.colors.ink,
     );
   }
 
@@ -6290,12 +6354,12 @@ class _GameScreenState extends State<GameScreen>
           onPressed: _startMatchCountdown,
           style: ElevatedButton.styleFrom(
             minimumSize: const Size(0, 40),
-            backgroundColor: Colors.blueGrey,
+            backgroundColor: context.colors.inkSecondary,
           ),
           child: Text(
             t.get('match_timer_start'),
-            style: const TextStyle(
-              color: Colors.white,
+            style: TextStyle(
+              color: context.colors.surface,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -6304,7 +6368,7 @@ class _GameScreenState extends State<GameScreen>
     }
 
     final remaining = _remainingMatchSeconds ?? 0;
-    final color = remaining <= 180 ? Colors.red : Colors.black87;
+    final color = remaining <= 180 ? context.colors.danger : context.colors.ink;
     final minutes = (remaining ~/ 60).toString().padLeft(2, '0');
     final seconds = (remaining % 60).toString().padLeft(2, '0');
     return Center(
@@ -6332,7 +6396,7 @@ class _GameScreenState extends State<GameScreen>
         widget.match.currentSetIndex == 2;
     final showTotal = !isHyakinSet2 && widget.match.currentSetIndex > 1;
 
-    const neonGreen = Color(0xFF39FF14);
+    const neonGreen = FixedColors.scoreboardLed;
     const bigStyle = TextStyle(
       fontSize: 48,
       fontWeight: FontWeight.w900,
@@ -6411,7 +6475,10 @@ class _GameScreenState extends State<GameScreen>
                   ? BoxDecoration(
                     border: Border(
                       bottom: BorderSide(
-                        color: is2Miss ? Colors.red : Colors.white,
+                        color:
+                            is2Miss
+                                ? FixedColors.scoreboardAlert
+                                : FixedColors.scoreboardInk,
                         width: 3.0,
                       ),
                     ),
@@ -6435,7 +6502,7 @@ class _GameScreenState extends State<GameScreen>
 
     return Container(
       width: double.infinity,
-      color: const Color(0xFF2E2E2E),
+      color: FixedColors.scoreboard,
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -6463,7 +6530,9 @@ class _GameScreenState extends State<GameScreen>
     if (currentPlayer.consecutiveMisses == 1) missIcons = ' ☠';
     if (currentPlayer.consecutiveMisses == 2) missIcons = ' ☠☠';
     Color nameColor =
-        currentPlayer.consecutiveMisses >= 2 ? Colors.red : Colors.blue;
+        currentPlayer.consecutiveMisses >= 2
+            ? context.colors.danger
+            : context.colors.accent;
 
     // アガリガイドメッセージ
     String? reachMsg;
@@ -6523,8 +6592,8 @@ class _GameScreenState extends State<GameScreen>
                   ElevatedButton(
                     onPressed: () => Navigator.pop(ctx, true),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
-                      foregroundColor: Colors.white,
+                      backgroundColor: context.colors.danger,
+                      foregroundColor: context.colors.onDanger,
                     ),
                     child: const Text('最初の画面に戻る'),
                   ),
@@ -6580,7 +6649,7 @@ class _GameScreenState extends State<GameScreen>
               tooltip: 'ライブ表示',
               icon: Icon(
                 _liveId != null ? Icons.videocam : Icons.videocam_outlined,
-                color: _liveId != null ? Colors.redAccent : null,
+                color: _liveId != null ? context.colors.danger : null,
               ),
               onPressed: _liveIssuing ? null : _onLiveButtonTap,
             ),
@@ -6648,11 +6717,11 @@ class _GameScreenState extends State<GameScreen>
                       top: false,
                       bottom: false,
                       child: Container(
-                        decoration: const BoxDecoration(
-                          color: Colors.white,
+                        decoration: BoxDecoration(
+                          color: context.colors.surface,
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black12,
+                              color: context.colors.shadow,
                               blurRadius: 4,
                               offset: Offset(-2, 0),
                             ),
@@ -6756,8 +6825,10 @@ class _GameScreenState extends State<GameScreen>
                                         onPressed: _earlyEnd,
                                         style: ElevatedButton.styleFrom(
                                           minimumSize: const Size(0, 36),
-                                          backgroundColor: Colors.orange,
-                                          foregroundColor: Colors.white,
+                                          backgroundColor:
+                                              context.colors.warning,
+                                          foregroundColor:
+                                              context.colors.onWarning,
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 4,
                                           ),
@@ -6782,7 +6853,8 @@ class _GameScreenState extends State<GameScreen>
                                           onPressed: _undo,
                                           style: OutlinedButton.styleFrom(
                                             minimumSize: const Size(0, 40),
-                                            foregroundColor: Colors.red,
+                                            foregroundColor:
+                                                context.colors.danger,
                                             padding: const EdgeInsets.symmetric(
                                               horizontal: 2,
                                             ),
@@ -6834,16 +6906,19 @@ class _GameScreenState extends State<GameScreen>
                                                   fontWeight: FontWeight.w900,
                                                   color:
                                                       _elapsedSeconds >= 60
-                                                          ? Colors.red
-                                                          : Colors.black87,
+                                                          ? context
+                                                              .colors
+                                                              .danger
+                                                          : context.colors.ink,
                                                   letterSpacing: 1,
                                                 ),
                                               ),
-                                              const Text(
+                                              Text(
                                                 'sec',
                                                 style: TextStyle(
                                                   fontSize: 9,
-                                                  color: Colors.grey,
+                                                  color:
+                                                      context.colors.inkMuted,
                                                 ),
                                               ),
                                             ],
@@ -6896,11 +6971,11 @@ class _GameScreenState extends State<GameScreen>
                     12,
                     max(12.0, MediaQuery.of(context).viewPadding.bottom),
                   ),
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
+                  decoration: BoxDecoration(
+                    color: context.colors.surface,
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black12,
+                        color: context.colors.shadow,
                         blurRadius: 4,
                         offset: Offset(0, -2),
                       ),
@@ -7005,8 +7080,8 @@ class _GameScreenState extends State<GameScreen>
                             onPressed: _earlyEnd,
                             style: ElevatedButton.styleFrom(
                               minimumSize: const Size(0, 48),
-                              backgroundColor: Colors.orange,
-                              foregroundColor: Colors.white,
+                              backgroundColor: context.colors.warning,
+                              foregroundColor: context.colors.onWarning,
                             ),
                             child: Text(
                               t.get('early_end'),
@@ -7027,7 +7102,7 @@ class _GameScreenState extends State<GameScreen>
                               onPressed: _undo,
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size(0, 50),
-                                foregroundColor: Colors.red,
+                                foregroundColor: context.colors.danger,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 4,
                                 ),
@@ -7073,16 +7148,16 @@ class _GameScreenState extends State<GameScreen>
                                       fontWeight: FontWeight.w900,
                                       color:
                                           _elapsedSeconds >= 60
-                                              ? Colors.red
-                                              : Colors.black87,
+                                              ? context.colors.danger
+                                              : context.colors.ink,
                                       letterSpacing: 1,
                                     ),
                                   ),
-                                  const Text(
+                                  Text(
                                     'sec',
                                     style: TextStyle(
                                       fontSize: 10,
-                                      color: Colors.grey,
+                                      color: context.colors.inkMuted,
                                     ),
                                   ),
                                 ],
@@ -7094,9 +7169,9 @@ class _GameScreenState extends State<GameScreen>
                       const SizedBox(height: 6),
                       Text(
                         t.get('app_title'),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
-                          color: Colors.black26,
+                          color: context.colors.inkMuted,
                           fontWeight: FontWeight.w300,
                         ),
                       ),
@@ -7188,7 +7263,7 @@ class _GameScreenState extends State<GameScreen>
         _isLastLimitedTurn
             ? t.get('last_turn')
             : t.get('turn_n', args: {'n': '$currentTurnInSet'});
-    final turnColor = _isLastLimitedTurn ? Colors.orange : nameColor;
+    final turnColor = _isLastLimitedTurn ? context.colors.warning : nameColor;
     // **チーム戦では「いま投げる人」だけを出す。**
     // 「たけうち (ターン1)」。
     //
@@ -7206,7 +7281,10 @@ class _GameScreenState extends State<GameScreen>
         children: [
           TextSpan(text: '$headName '),
           TextSpan(text: '($turnLabel)', style: TextStyle(color: turnColor)),
-          TextSpan(text: missIcons, style: const TextStyle(color: Colors.red)),
+          TextSpan(
+            text: missIcons,
+            style: TextStyle(color: context.colors.danger),
+          ),
         ],
       ),
     );
@@ -7215,9 +7293,9 @@ class _GameScreenState extends State<GameScreen>
       width: double.infinity,
       padding: padding,
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: Colors.blue[100]!),
-        borderRadius: BorderRadius.circular(12),
+        color: context.colors.surface,
+        border: Border.all(color: context.colors.border),
+        borderRadius: AppRadius.cardAll,
       ),
       margin: margin,
       child: Column(
@@ -7229,10 +7307,10 @@ class _GameScreenState extends State<GameScreen>
                 'consecutive_success',
                 args: {'n': '${widget.match.consecutiveSuccesses}'},
               ),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
-                color: Colors.green,
+                color: context.colors.success,
               ),
             ),
           const SizedBox(height: 6),
@@ -7251,8 +7329,8 @@ class _GameScreenState extends State<GameScreen>
               padding: const EdgeInsets.only(top: 4.0),
               child: Text(
                 reachMsg,
-                style: const TextStyle(
-                  color: Colors.blue,
+                style: TextStyle(
+                  color: context.colors.accent,
                   fontSize: 13,
                   fontWeight: FontWeight.bold,
                 ),
@@ -7266,12 +7344,13 @@ class _GameScreenState extends State<GameScreen>
   // アノテーション付きスコアウィジェット
   // 0=通常 / 1=◯囲み / 2=□囲み / 3=寄せ成功(←) / 4=飛ばし成功(↑)
   static Widget _annotatedScoreWidget(
+    BuildContext context,
     int score,
     int annotation, {
     required TextStyle style,
   }) {
     if (annotation == 0 || score == 0) return Text('$score', style: style);
-    final c = style.color ?? Colors.black;
+    final c = style.color ?? context.colors.ink;
     final fs = style.fontSize ?? 14;
     final smallStyle = style.copyWith(fontSize: fs * 0.62, color: c);
 
@@ -7300,7 +7379,7 @@ class _GameScreenState extends State<GameScreen>
               '←',
               style: TextStyle(
                 fontSize: fs * 0.5,
-                color: Colors.blue[600],
+                color: context.colors.accentInk,
                 height: 0.85,
               ),
             ),
@@ -7316,7 +7395,10 @@ class _GameScreenState extends State<GameScreen>
               padding: const EdgeInsets.only(bottom: 1),
               child: Text(
                 '↑',
-                style: TextStyle(fontSize: fs * 0.5, color: Colors.blue[600]),
+                style: TextStyle(
+                  fontSize: fs * 0.5,
+                  color: context.colors.accentInk,
+                ),
               ),
             ),
           ],
@@ -7367,12 +7449,14 @@ class _GameScreenState extends State<GameScreen>
             final isCurrentCol = p == currentPlayer;
             final Color colNameColor;
             if (p.isDisqualified) {
-              colNameColor = Colors.grey;
+              colNameColor = context.colors.inkMuted;
             } else if (isCurrentCol) {
               colNameColor =
-                  p.consecutiveMisses >= 2 ? Colors.red : Colors.blue;
+                  p.consecutiveMisses >= 2
+                      ? context.colors.danger
+                      : context.colors.accent;
             } else {
-              colNameColor = Colors.black;
+              colNameColor = context.colors.ink;
             }
             return [
               DataColumn(
@@ -7391,7 +7475,7 @@ class _GameScreenState extends State<GameScreen>
                             style: TextStyle(
                               fontSize: headerNameSize,
                               fontWeight: FontWeight.bold,
-                              color: Colors.black38,
+                              color: context.colors.inkMuted,
                             ),
                             children: [
                               for (int mi = 0; mi < p.members.length; mi++) ...[
@@ -7423,14 +7507,20 @@ class _GameScreenState extends State<GameScreen>
                             t.get('points'),
                             style: TextStyle(
                               fontSize: headerSubSize,
-                              color: p.isDisqualified ? Colors.grey : null,
+                              color:
+                                  p.isDisqualified
+                                      ? context.colors.inkMuted
+                                      : null,
                             ),
                           ),
                           Text(
                             t.get('total'),
                             style: TextStyle(
                               fontSize: headerSubSize,
-                              color: p.isDisqualified ? Colors.grey : null,
+                              color:
+                                  p.isDisqualified
+                                      ? context.colors.inkMuted
+                                      : null,
                             ),
                           ),
                         ],
@@ -7449,7 +7539,7 @@ class _GameScreenState extends State<GameScreen>
           return DataRow(
             color:
                 isCurrent
-                    ? WidgetStateProperty.all(const Color(0xFFFFF9C4))
+                    ? WidgetStateProperty.all(context.colors.turnHighlight)
                     : null,
             cells: [
               // **見出しと同じ幅に固定する。** そうしないと
@@ -7494,18 +7584,20 @@ class _GameScreenState extends State<GameScreen>
                     isCurrent && p == currentPlayer && !hasScore;
                 final Color nextThrowBorderColor;
                 if (p.consecutiveMisses >= 2) {
-                  nextThrowBorderColor = Colors.red;
+                  nextThrowBorderColor = context.colors.danger;
                 } else if (p.consecutiveMisses == 1) {
-                  nextThrowBorderColor = Colors.orange;
+                  nextThrowBorderColor = context.colors.warning;
                 } else {
-                  nextThrowBorderColor = Colors.yellow[700]!;
+                  nextThrowBorderColor = context.colors.gold;
                 }
                 final Color? textColor =
                     p.isDisqualified
-                        ? Colors.grey
-                        : (isFault ? Colors.red : null);
+                        ? context.colors.inkMuted
+                        : (isFault ? context.colors.danger : null);
                 final Color totalTextColor =
-                    p.isDisqualified ? Colors.grey : Colors.black;
+                    p.isDisqualified
+                        ? context.colors.inkMuted
+                        : context.colors.ink;
                 return [
                   DataCell(
                     // 見出し側は playerColW。ここも同じにする。
@@ -7549,6 +7641,7 @@ class _GameScreenState extends State<GameScreen>
                                                 0)
                                             : 0);
                                 return _annotatedScoreWidget(
+                                  context,
                                   score,
                                   ann,
                                   style: TextStyle(
@@ -7562,7 +7655,7 @@ class _GameScreenState extends State<GameScreen>
                           Container(
                             width: cellW,
                             alignment: Alignment.center,
-                            color: const Color(0xFFE3F2FD),
+                            color: context.colors.totalColumn,
                             child: Text(
                               hasScore ? '$total' : '',
                               style: TextStyle(
@@ -7584,12 +7677,19 @@ class _GameScreenState extends State<GameScreen>
 
         // 2 枚の表で共通の見た目。**どちらかだけ変えると段差になる。**
         const columnSpacing = 10.0;
-        final tableBorder = TableBorder.all(color: Colors.grey[300]!);
+        // 外枠はカード側で引くので、表は内側の罫線だけにする。
+        final tableBorder = TableBorder(
+          horizontalInside: BorderSide(color: context.colors.border),
+          verticalInside: BorderSide(color: context.colors.border),
+        );
 
         return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 8),
+          margin: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            border: Border.all(color: Colors.grey[300]!),
+            color: context.colors.surface,
+            borderRadius: AppRadius.cardAll,
+            border: Border.all(color: context.colors.border),
           ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -7602,7 +7702,7 @@ class _GameScreenState extends State<GameScreen>
                   headingRowHeight: 40,
                   border: tableBorder,
                   headingRowColor: WidgetStateProperty.all(
-                    const Color(0xFFE3F2FD),
+                    context.colors.totalColumn,
                   ),
                   columns: columns,
                   rows: const <DataRow>[],
@@ -7695,9 +7795,9 @@ class _FaultButtonWithHillu37State extends State<_FaultButtonWithHillu37> {
             onPressed: widget.onFault,
             style: ElevatedButton.styleFrom(
               minimumSize: Size(0, widget.minHeight),
-              backgroundColor: Colors.red[50],
-              foregroundColor: Colors.red,
-              side: const BorderSide(color: Colors.red),
+              backgroundColor: context.colors.dangerSoft,
+              foregroundColor: context.colors.danger,
+              side: BorderSide(color: context.colors.danger),
             ),
             child: Text(
               '0(fault)',
@@ -7714,20 +7814,22 @@ class _FaultButtonWithHillu37State extends State<_FaultButtonWithHillu37> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
                   color:
-                      _hillu37Ready ? Colors.red.shade900 : Colors.red.shade700,
+                      _hillu37Ready
+                          ? context.colors.dangerInk
+                          : context.colors.danger,
                   borderRadius: BorderRadius.circular(4),
-                  boxShadow: const [
+                  boxShadow: [
                     BoxShadow(
-                      color: Colors.black26,
+                      color: context.colors.shadow,
                       blurRadius: 4,
                       offset: Offset(0, 2),
                     ),
                   ],
                 ),
-                child: const Text(
+                child: Text(
                   '[25↓] 37 点ルール',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: context.colors.onDanger,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
                   ),
@@ -7755,15 +7857,15 @@ class SetStarsDisplay extends StatelessWidget {
       children.add(
         Stack(
           alignment: Alignment.center,
-          children: const [
-            Icon(Icons.star, size: 30, color: Colors.amber),
+          children: [
+            Icon(Icons.star, size: 30, color: context.colors.gold),
             Text(
               '5',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
-                color: Colors.white,
-                shadows: [Shadow(blurRadius: 1, color: Colors.black54)],
+                color: FixedColors.onStar,
+                shadows: [Shadow(blurRadius: 1, color: FixedColors.starShadow)],
               ),
             ),
           ],
@@ -7772,7 +7874,7 @@ class SetStarsDisplay extends StatelessWidget {
     }
     for (int i = 0; i < remaining; i++) {
       if (groups > 0 || i > 0) children.add(const SizedBox(width: 1));
-      children.add(const Icon(Icons.star, size: 18, color: Colors.amber));
+      children.add(Icon(Icons.star, size: 18, color: context.colors.gold));
     }
     return Row(mainAxisSize: MainAxisSize.min, children: children);
   }
@@ -7889,7 +7991,11 @@ class HistoryPage extends StatelessWidget {
     return totals;
   }
 
-  Widget _buildHistorySetCount(List<Player> allPlayers, Map<String, int> wins) {
+  Widget _buildHistorySetCount(
+    BuildContext context,
+    List<Player> allPlayers,
+    Map<String, int> wins,
+  ) {
     int maxWins = 0;
     for (final p in allPlayers) {
       maxWins = (wins[p.id] ?? 0) > maxWins ? (wins[p.id] ?? 0) : maxWins;
@@ -7909,12 +8015,12 @@ class HistoryPage extends StatelessWidget {
                     (wins[a.id] ?? 0) == maxWins && maxWins > 0
                         ? FontWeight.w800
                         : FontWeight.w500,
-                color: Colors.indigo,
+                color: context.colors.info,
               ),
             ),
-            const TextSpan(
+            TextSpan(
               text: ' - ',
-              style: TextStyle(fontSize: 16, color: Colors.black87),
+              style: TextStyle(fontSize: 16, color: context.colors.ink),
             ),
             TextSpan(
               text: '${wins[b.id] ?? 0}',
@@ -7924,7 +8030,7 @@ class HistoryPage extends StatelessWidget {
                     (wins[b.id] ?? 0) == maxWins && maxWins > 0
                         ? FontWeight.w800
                         : FontWeight.w500,
-                color: Colors.indigo,
+                color: context.colors.info,
               ),
             ),
           ],
@@ -8035,15 +8141,15 @@ class HistoryPage extends StatelessWidget {
           children: [
             Text(
               '${t.get('app_title')} Result',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 24,
                 fontWeight: FontWeight.bold,
-                color: Colors.blueAccent,
+                color: context.colors.accent,
               ),
             ),
             Text(
               'Started: ${dateFormat.format(match?.startTime ?? startTime ?? DateTime.now())}',
-              style: const TextStyle(color: Colors.grey),
+              style: TextStyle(color: context.colors.inkMuted),
             ),
             // 決着前に中断された試合であることを伝える。
             if (isIncomplete) ...[
@@ -8055,15 +8161,15 @@ class HistoryPage extends StatelessWidget {
                   horizontal: 12,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade200,
+                  color: context.colors.surfaceSunken,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.pause_circle_outline,
                       size: 18,
-                      color: Colors.grey,
+                      color: context.colors.inkMuted,
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -8100,7 +8206,7 @@ class HistoryPage extends StatelessWidget {
                   vertical: 8,
                   horizontal: 12,
                 ),
-                color: const Color(0xFFE3F2FD),
+                color: context.colors.totalColumn,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -8119,10 +8225,10 @@ class HistoryPage extends StatelessWidget {
                         'consecutive_success',
                         args: {'n': '$consecutiveSuccesses'},
                       ),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
-                        color: Colors.green,
+                        color: context.colors.success,
                       ),
                     ),
                   ],
@@ -8145,7 +8251,7 @@ class HistoryPage extends StatelessWidget {
                       vertical: 8,
                       horizontal: 12,
                     ),
-                    color: const Color(0xFFE3F2FD),
+                    color: context.colors.totalColumn,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -8171,7 +8277,7 @@ class HistoryPage extends StatelessWidget {
                   vertical: 8,
                   horizontal: 12,
                 ),
-                color: const Color(0xFFE3F2FD),
+                color: context.colors.totalColumn,
                 child: Text(
                   (isSelf5Turn || isSelf6Turn)
                       ? t.get(
@@ -8243,6 +8349,7 @@ class HistoryPage extends StatelessWidget {
                   if (isSys) return DataCell(Text('-', style: style));
                   return DataCell(
                     _GameScreenState._annotatedScoreWidget(
+                      context,
                       score,
                       ann,
                       style: style,
@@ -8253,7 +8360,7 @@ class HistoryPage extends StatelessWidget {
             ),
           ),
           DataRow(
-            color: WidgetStateProperty.all(const Color(0xFFFFF8E1)),
+            color: WidgetStateProperty.all(context.colors.turnHighlight),
             cells: [
               DataCell(
                 Text(
@@ -8265,9 +8372,9 @@ class HistoryPage extends StatelessWidget {
                 (p) => DataCell(
                   Text(
                     '${set.finalCumulativeScores[p.id] ?? 0}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: Colors.blue,
+                      color: context.colors.accent,
                       fontSize: 16,
                     ),
                   ),
@@ -8332,7 +8439,7 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                   child: Text(
                     t.get('loading_history'),
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.grey),
+                    style: TextStyle(color: context.colors.inkMuted),
                   ),
                 ),
               );
@@ -8527,7 +8634,10 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                       return ListTile(
                         leading: Icon(
                           Icons.flag,
-                          color: isS6 ? Colors.orange : Colors.green,
+                          color:
+                              isS6
+                                  ? context.colors.warning
+                                  : context.colors.success,
                         ),
                         title: Text(
                           "${DateFormat('MM/dd HH:mm').format(start)} ${isS6 ? t.get('self6turn_mode') : t.get('self5turn_mode')}",
@@ -8550,10 +8660,10 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                             : Icons.cloud_done,
                         color:
                             !completed
-                                ? Colors.grey
+                                ? context.colors.inkMuted
                                 : isDraw
-                                ? Colors.orange
-                                : Colors.blue,
+                                ? context.colors.warning
+                                : context.colors.accent,
                       ),
                       title: Row(
                         children: [
@@ -8578,7 +8688,7 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
                                 vertical: 1,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.grey.shade300,
+                                color: context.colors.border,
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
@@ -8793,6 +8903,7 @@ class HelpPage extends StatelessWidget {
         'プレイヤー名を追加して、試合形式を選びます',
         '必要ならターン制限や試合時間制限も設定できます',
         '準備ができたら「ゲーム開始」で始めます',
+        'トップ画面右上の ☀ / ☾ で画面の明るさ (ライト / ダーク / 端末に合わせる) を切り替えられます',
       ],
     ),
     const _HelpSection(
@@ -8896,6 +9007,7 @@ class HelpPage extends StatelessWidget {
         'Add player names and choose a game mode',
         'You can also set a turn limit or a match time limit if needed',
         'Tap "Start Game" when you are ready',
+        'Use the ☀ / ☾ button at the top right of the home screen to switch the display (Light / Dark / Match device)',
       ],
     ),
     const _HelpSection(
@@ -9085,28 +9197,34 @@ class _SetupFooter extends StatelessWidget {
               _linkButton(
                 onPressed: () => _openPrivacyPolicy(context),
                 label: 'プライバシーポリシー / Privacy Policy',
-                color: Colors.blueGrey,
+                color: context.colors.inkSecondary,
                 fontSize: fontSize,
               ),
               if (showAccountActions) ...[
                 Text(
                   ' / ',
-                  style: TextStyle(color: Colors.blueGrey, fontSize: fontSize),
+                  style: TextStyle(
+                    color: context.colors.inkSecondary,
+                    fontSize: fontSize,
+                  ),
                 ),
                 _linkButton(
                   onPressed: onSignOut,
                   label: 'サインアウト',
-                  color: Colors.blueGrey,
+                  color: context.colors.inkSecondary,
                   fontSize: fontSize,
                 ),
                 Text(
                   ' / ',
-                  style: TextStyle(color: Colors.blueGrey, fontSize: fontSize),
+                  style: TextStyle(
+                    color: context.colors.inkSecondary,
+                    fontSize: fontSize,
+                  ),
                 ),
                 _linkButton(
                   onPressed: onDeleteAccount,
                   label: 'アカウント削除',
-                  color: Colors.red.shade400,
+                  color: context.colors.danger,
                   fontSize: fontSize,
                 ),
               ],
@@ -9116,7 +9234,10 @@ class _SetupFooter extends StatelessWidget {
         const SizedBox(height: 1),
         Text(
           idText,
-          style: TextStyle(color: Colors.grey, fontSize: infoFontSize),
+          style: TextStyle(
+            color: context.colors.inkMuted,
+            fontSize: infoFontSize,
+          ),
           textAlign: TextAlign.center,
         ),
         // システムナビゲーションの透明オーバーレイと重ならないよう、
@@ -9141,10 +9262,10 @@ class _MobileAppPromoSection extends StatelessWidget {
       children: [
         Text(
           isJa ? 'スマートフォンアプリ' : 'Mobile Apps',
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.bold,
-            color: Colors.blue,
+            color: context.colors.accent,
           ),
         ),
         const SizedBox(height: 8),
@@ -9212,10 +9333,14 @@ class _StorePromoTile extends StatelessWidget {
             width: 120,
             height: 120,
             errorBuilder:
-                (_, __, ___) => const SizedBox(
+                (_, __, ___) => SizedBox(
                   width: 120,
                   height: 120,
-                  child: Icon(Icons.qr_code, size: 80, color: Colors.grey),
+                  child: Icon(
+                    Icons.qr_code,
+                    size: 80,
+                    color: context.colors.inkMuted,
+                  ),
                 ),
           ),
         ),
@@ -9252,7 +9377,7 @@ class _StorePromoTile extends StatelessWidget {
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Color(buttonColorValue),
-                  foregroundColor: Colors.white,
+                  foregroundColor: FixedColors.onBrand,
                 ),
               ),
             ],
@@ -9276,10 +9401,10 @@ class _HelpSection extends StatelessWidget {
       children: [
         Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.bold,
-            color: Colors.blue,
+            color: context.colors.accent,
           ),
         ),
         const SizedBox(height: 8),
@@ -9367,20 +9492,35 @@ class _PinButtonState extends State<_PinButton> {
               ..scale(_pressed ? 0.86 : 1.0, _pressed ? 0.86 : 1.0),
         transformAlignment: Alignment.center,
         decoration: BoxDecoration(
-          color: _pressed ? const Color(0xFFE3F2FD) : Colors.white,
+          color: _pressed ? context.colors.keyPressed : context.colors.key,
           border: Border.all(
-            color: _pressed ? Colors.blue : Colors.grey[300]!,
+            color:
+                _pressed
+                    ? context.colors.keyPressedBorder
+                    : context.colors.keyBorder,
             width: _pressed ? 1.8 : 1.0,
           ),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: AppRadius.keyAll,
+          // 押せる物だと分かるよう、下にだけ薄い影を落とす (Juice 案)。
+          boxShadow:
+              _pressed
+                  ? null
+                  : <BoxShadow>[
+                    BoxShadow(
+                      color: context.colors.shadow,
+                      offset: const Offset(0, 1.5),
+                    ),
+                  ],
         ),
         alignment: Alignment.center,
         child: Text(
           '${widget.num}',
           style: TextStyle(
             fontSize: widget.fontSize,
-            fontWeight: FontWeight.bold,
-            color: _pressed ? Colors.blue[800] : Colors.black,
+            fontWeight: AppWeight.numeral,
+            fontFeatures: kTabularFigures,
+            color:
+                _pressed ? context.colors.keyPressedInk : context.colors.keyInk,
           ),
         ),
       ),
@@ -9429,6 +9569,7 @@ class _AnnotationPicker extends StatelessWidget {
         children: [
           // Up = □囲み
           _positioned(
+            context,
             left: center.dx - _itemSize / 2,
             top: center.dy - _itemSize * 2 - _gap,
             annotation: 2,
@@ -9437,6 +9578,7 @@ class _AnnotationPicker extends StatelessWidget {
           ),
           // Down = ◯囲み
           _positioned(
+            context,
             left: center.dx - _itemSize / 2,
             top: center.dy + _itemSize / 2 + _gap,
             annotation: 1,
@@ -9445,6 +9587,7 @@ class _AnnotationPicker extends StatelessWidget {
           ),
           // Left = 寄せ成功
           _positioned(
+            context,
             left: center.dx - _itemSize * 2 - _gap,
             top: center.dy - _itemSize / 2,
             annotation: 3,
@@ -9453,6 +9596,7 @@ class _AnnotationPicker extends StatelessWidget {
           ),
           // Right = 飛ばし成功
           _positioned(
+            context,
             left: center.dx + _itemSize / 2 + _gap,
             top: center.dy - _itemSize / 2,
             annotation: 4,
@@ -9464,7 +9608,8 @@ class _AnnotationPicker extends StatelessWidget {
     );
   }
 
-  Widget _positioned({
+  Widget _positioned(
+    BuildContext context, {
     required double left,
     required double top,
     required int annotation,
@@ -9488,11 +9633,12 @@ class _AnnotationPicker extends StatelessWidget {
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 100),
               decoration: BoxDecoration(
-                color: isSelected ? Colors.blue : Colors.white,
+                color:
+                    isSelected ? context.colors.accent : context.colors.surface,
                 borderRadius: BorderRadius.circular(8),
-                boxShadow: const [
+                boxShadow: [
                   BoxShadow(
-                    color: Colors.black26,
+                    color: context.colors.shadow,
                     blurRadius: 6,
                     offset: Offset(0, 2),
                   ),
@@ -9505,14 +9651,20 @@ class _AnnotationPicker extends StatelessWidget {
                     icon,
                     style: TextStyle(
                       fontSize: 16,
-                      color: isSelected ? Colors.white : Colors.black87,
+                      color:
+                          isSelected
+                              ? context.colors.onAccent
+                              : context.colors.ink,
                     ),
                   ),
                   Text(
                     label,
                     style: TextStyle(
                       fontSize: 9,
-                      color: isSelected ? Colors.white : Colors.black54,
+                      color:
+                          isSelected
+                              ? context.colors.onAccent
+                              : context.colors.inkSecondary,
                     ),
                   ),
                 ],
@@ -9606,7 +9758,7 @@ class _ThrowOrderRouletteDialogState extends State<_ThrowOrderRouletteDialog> {
         children: <Widget>[
           Icon(
             _done ? Icons.check_circle : Icons.casino_outlined,
-            color: _done ? Colors.green : Colors.orange,
+            color: _done ? context.colors.success : context.colors.warning,
           ),
           const SizedBox(width: 8),
           Text(t.get('throw_order_roulette_title')),
@@ -9629,12 +9781,15 @@ class _ThrowOrderRouletteDialogState extends State<_ThrowOrderRouletteDialog> {
                   color:
                       _done
                           ? (i == 0
-                              ? Colors.orange.shade100
-                              : Colors.grey.shade100)
-                          : Colors.blue.shade50,
+                              ? context.colors.warningSoft
+                              : context.colors.surfaceSunken)
+                          : context.colors.accentSoft,
                   borderRadius: BorderRadius.circular(6),
                   border: Border.all(
-                    color: _done && i == 0 ? Colors.orange : Colors.transparent,
+                    color:
+                        _done && i == 0
+                            ? context.colors.warning
+                            : Colors.transparent,
                     width: _done && i == 0 ? 2 : 0,
                   ),
                 ),
@@ -9649,8 +9804,8 @@ class _ThrowOrderRouletteDialogState extends State<_ThrowOrderRouletteDialog> {
                           fontSize: 16,
                           color:
                               _done && i == 0
-                                  ? Colors.orange.shade800
-                                  : Colors.black54,
+                                  ? context.colors.warningInk
+                                  : context.colors.inkSecondary,
                         ),
                       ),
                     ),
@@ -9672,7 +9827,7 @@ class _ThrowOrderRouletteDialogState extends State<_ThrowOrderRouletteDialog> {
             if (!_done)
               Text(
                 t.get('throw_order_roulette_spinning'),
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12, color: context.colors.inkMuted),
               ),
           ],
         ),
@@ -9797,7 +9952,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                           Icon(
                             Icons.history,
                             size: 14,
-                            color: Colors.grey.shade500,
+                            color: context.colors.inkMuted,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -9834,7 +9989,10 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Text(
                   t.get('team_name_hint'),
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.colors.inkMuted,
+                  ),
                 ),
               ),
               for (int i = 0; i < widget.teams.length; i++) ...<Widget>[
@@ -9863,7 +10021,10 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
                   padding: const EdgeInsets.only(left: 4, top: 2, bottom: 12),
                   child: Text(
                     widget.teams[i].membersLabel,
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.colors.inkMuted,
+                    ),
                   ),
                 ),
               ],
@@ -10028,7 +10189,7 @@ class _RegularPlayersDialogState extends State<_RegularPlayersDialog> {
                   suffixIcon: IconButton(
                     onPressed: _addTyped,
                     icon: const Icon(Icons.add_circle),
-                    color: Colors.blueAccent,
+                    color: context.colors.accent,
                   ),
                 ),
                 maxLength: kRegularPlayerNameMaxLength,
@@ -10077,7 +10238,7 @@ class _RegularPlayersDialogState extends State<_RegularPlayersDialog> {
                                       Icon(
                                         Icons.history,
                                         size: 14,
-                                        color: Colors.grey.shade500,
+                                        color: context.colors.inkMuted,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
@@ -10102,7 +10263,10 @@ class _RegularPlayersDialogState extends State<_RegularPlayersDialog> {
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text(
                     t.get('regular_empty'),
-                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.colors.inkMuted,
+                    ),
                   ),
                 )
               else
@@ -10197,6 +10361,58 @@ class _SingleNameDialogState extends State<_SingleNameDialog> {
           child: Text(t.get('confirm')),
         ),
       ],
+    );
+  }
+}
+
+/// 画面の明暗を切り替えるボタン (トップ画面の右上)。
+///
+/// 押すたびに ライト → ダーク → 端末に合わせる → ライト と回り、
+/// 選んだものを下に短く出す。設定は保存され、次回の起動でも効く。
+class _ThemeModeButton extends StatefulWidget {
+  @override
+  State<_ThemeModeButton> createState() => _ThemeModeButtonState();
+}
+
+class _ThemeModeButtonState extends State<_ThemeModeButton> {
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    final app = EasyMolkkyApp.maybeOf(context);
+    if (app == null) return const SizedBox.shrink();
+    final mode = app.themeMode;
+    final (IconData icon, String label) = switch (mode) {
+      ThemeMode.light => (Icons.light_mode_outlined, t.get('theme_light')),
+      ThemeMode.dark => (Icons.dark_mode_outlined, t.get('theme_dark')),
+      ThemeMode.system => (
+        Icons.brightness_auto_outlined,
+        t.get('theme_system'),
+      ),
+    };
+    return IconButton(
+      icon: Icon(icon),
+      tooltip: label,
+      onPressed: () {
+        final next = nextThemeMode(mode);
+        app.setThemeMode(next);
+        // ライト ↔ 端末に合わせる (端末もライト) では見た目のテーマが
+        // 変わらず、このボタンが作り直されない。アイコンを変えるため自分で
+        // 作り直す。
+        setState(() {});
+        final key = switch (next) {
+          ThemeMode.light => 'theme_light',
+          ThemeMode.dark => 'theme_dark',
+          ThemeMode.system => 'theme_system',
+        };
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(t.get(key)),
+              duration: const Duration(milliseconds: 1200),
+            ),
+          );
+      },
     );
   }
 }
