@@ -81,7 +81,10 @@ void main() {
       src.indexOf('Future<void> _onRemoteButtonTap', start),
     );
     expect(body, contains('decideRemoteCommand(cmd, _remoteHostState())'));
-    expect(body, contains('_submitScoreKey(cmd.value)'));
+    expect(
+      body,
+      contains('_submitScoreKey(cmd.value, annotation: cmd.annotation)'),
+    );
     expect(body, contains('_undo()'));
     // 処理した入力は消す。二重に処理しない印も付ける。
     expect(body, contains('deleteCommand'));

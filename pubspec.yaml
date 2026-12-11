@@ -1,7 +1,7 @@
 name: simple_molkky_score
 description: "A simple Molkky scoreboard app."
 publish_to: 'none'
-version: 2.0.2+186
+version: 2.0.3+187
 
 environment:
   sdk: ^3.7.0

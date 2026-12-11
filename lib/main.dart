@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show Random, max;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:crypto/crypto.dart';
 import 'package:in_app_review/in_app_review.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import 'firebase_options.dart';
 import 'logic/match_record_status.dart';
 import 'logic/resume_progress.dart';
@@ -39,7 +41,9 @@ import 'pages/live_display_page.dart';
 import 'pages/remote_pad_page.dart';
 import 'services/remote_input_service.dart';
 import 'logic/remote_input.dart';
+
 import 'package:qr_flutter/qr_flutter.dart';
+
 import 'utils/landscape_detector.dart';
 
 /// 中断した試合のスナップショットを置く SharedPreferences のキー。
@@ -154,9 +158,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.2+186';
+const String _kAppVersion = '2.0.3+187';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.2';
+const String _kDisplayVersion = 'v2.0.3';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -4905,7 +4909,7 @@ class _GameScreenState extends State<GameScreen>
         final decision = decideRemoteCommand(cmd, _remoteHostState());
         switch (decision) {
           case RemoteDecision.applyScore:
-            _submitScoreKey(cmd.value);
+            _submitScoreKey(cmd.value, annotation: cmd.annotation);
           case RemoteDecision.applyUndo:
             _undo();
           case RemoteDecision.stale:
@@ -5164,11 +5168,13 @@ class _GameScreenState extends State<GameScreen>
     _pendingOneTimer = null;
   }
 
-  void _submitScoreKey(int score) {
+  /// [annotation] は投擲の印 (子機から長押し+フリックで付けたとき)。
+  /// キーボード・声では 0。
+  void _submitScoreKey(int score, {int annotation = 0}) {
     if (!mounted || isSetFinished) return;
     setState(() {
       selectedSkitels = score == 0 ? [] : [score];
-      _throwAnnotation = 0;
+      _throwAnnotation = score == 0 ? 0 : annotation;
     });
     _submitThrow();
   }
