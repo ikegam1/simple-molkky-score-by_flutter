@@ -295,6 +295,13 @@ class MolkkyMatch {
   SetRecord currentSetRecord;
   int consecutiveSuccesses = 0; // for self5Turn mode
 
+  /// 子機 (別のスマホ) から入った入力の数。
+  ///
+  /// 利用状況の統計で「子機を使ったか」を見るため (ユーザ要望
+  /// 2026-12-14)。**null は「数えていない」** (この項目を持たない古い版で
+  /// 始めて再開した試合)。0 (使っていない) と混ぜない。
+  int? remoteInputs = 0;
+
   MolkkyMatch({
     required this.players,
     required this.limit,
@@ -319,6 +326,7 @@ class MolkkyMatch {
     'completedSets': completedSets.map((s) => s.toJson()).toList(),
     'currentSetRecord': currentSetRecord.toJson(),
     'consecutiveSuccesses': consecutiveSuccesses,
+    'remoteInputs': remoteInputs,
   };
 
   factory MolkkyMatch.fromJson(Map<String, dynamic> j) {
@@ -352,7 +360,15 @@ class MolkkyMatch {
     }
     match.consecutiveSuccesses =
         (j['consecutiveSuccesses'] as num?)?.toInt() ?? 0;
+    // 無ければ null (古い版で始めた試合。数えていない)。
+    match.remoteInputs = (j['remoteInputs'] as num?)?.toInt();
     return match;
+  }
+
+  /// 子機からの入力を 1 つ数える (数えていない試合では何もしない)。
+  void countRemoteInput() {
+    final n = remoteInputs;
+    if (n != null) remoteInputs = n + 1;
   }
 
   bool get _isCurrentSetAlreadyFinalized =>
