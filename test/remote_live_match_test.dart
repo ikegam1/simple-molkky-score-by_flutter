@@ -108,7 +108,7 @@ void main() {
     expect(src, isNot(contains('RemoteCommand')));
     expect(src, isNot(contains('sendCommand')));
     final main = File('lib/main.dart').readAsStringSync();
-    expect(main, contains('home: RemotePadPage(token: _remoteTokenFromUrl!)'));
+    expect(main, contains('token: _remoteTokenFromUrl!,'));
     expect(main, contains('home: LiveDisplayPage(liveId: _liveIdFromUrl!)'));
   });
 

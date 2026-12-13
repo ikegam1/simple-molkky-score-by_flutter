@@ -65,6 +65,7 @@ void main() {
   Future<void> pump(
     WidgetTester tester, {
     Size size = const Size(390, 844),
+    String? version,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -78,6 +79,7 @@ void main() {
         theme: AppTheme.light,
         home: RemotePadPage(
           token: 'TOKENtoken234567890ABCDE',
+          version: version,
           signIn: () async {},
           watchToken: (_) => tokenCtl.stream,
           watchMatch: (id) {
@@ -117,6 +119,12 @@ void main() {
     expect(find.text('Alice'), findsOneWidget);
     expect(find.text('Diana'), findsOneWidget);
     expect(find.text('☠☠'), findsOneWidget);
+  });
+
+  testWidgets('右上に版の番号を出す', (tester) async {
+    await pump(tester, version: 'v9.9.9');
+    await feed(tester);
+    expect(find.text('Easy Molkky Score v9.9.9'), findsOneWidget);
   });
 
   testWidgets('**押すと、見ていた状態と一緒に送る**', (tester) async {

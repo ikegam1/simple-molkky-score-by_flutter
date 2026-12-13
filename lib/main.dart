@@ -158,9 +158,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.5+189';
+const String _kAppVersion = '2.0.6+190';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.5';
+const String _kDisplayVersion = 'v2.0.6';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -684,7 +684,10 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
           GlobalCupertinoLocalizations.delegate,
         ],
         supportedLocales: const [Locale('ja'), Locale('en')],
-        home: RemotePadPage(token: _remoteTokenFromUrl!),
+        home: RemotePadPage(
+          token: _remoteTokenFromUrl!,
+          version: _kDisplayVersion,
+        ),
       );
     }
     if (_liveIdFromUrl != null) {
