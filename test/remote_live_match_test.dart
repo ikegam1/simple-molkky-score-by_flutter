@@ -111,4 +111,53 @@ void main() {
     expect(main, contains('home: RemotePadPage(token: _remoteTokenFromUrl!)'));
     expect(main, contains('home: LiveDisplayPage(liveId: _liveIdFromUrl!)'));
   });
+
+  test('**試合画面を離れたら URL を控え、次の試合画面で付け替える** (つなぎ)', () {
+    final src = File('lib/main.dart').readAsStringSync();
+    final dispose = src.substring(
+      src.indexOf('  void dispose() {\n    _remoteSub?.cancel();'),
+    );
+    expect(
+      dispose.substring(0, 1200),
+      contains('_remoteService.release(token)'),
+    );
+    expect(
+      dispose.substring(0, 1200),
+      contains('RemoteTokenCarry.pending = RemoteTokenCarry('),
+    );
+    expect(src, contains('RemoteTokenCarry.take(DateTime.now())'));
+    final reattach = src.substring(
+      src.indexOf('Future<void> _reattachRemote('),
+    );
+    final body = reattach.substring(0, 2000);
+    // 止める書き込みを待つ → 残りを消す → 付け替える、の順。
+    final a = body.indexOf('await carry.release');
+    final b = body.indexOf('clearCommands(carry.token)');
+    final c = body.indexOf('_remoteService.reattach(');
+    final d = body.indexOf('.watchCommands(carry.token)');
+    expect(a, greaterThan(0));
+    expect(b, greaterThan(a));
+    expect(c, greaterThan(b));
+    expect(d, greaterThan(c));
+    expect(body, contains('_remoteTokenReused = true'));
+    expect(body, contains('generateRemoteSession()'));
+    // 付け替えの途中で閉じたら、付け替えが終わってから止める。
+    expect(dispose.substring(0, 2000), contains('_reattachFuture'));
+    // 親機の判定に、いまの試合と付け替えの有無を渡す。
+    final host = src.substring(
+      src.indexOf('RemoteHostState _remoteHostState()'),
+    );
+    expect(host.substring(0, 1500), contains('session: _remoteSession'));
+    expect(
+      host.substring(0, 1500),
+      contains('tokenReused: _remoteTokenReused'),
+    );
+  });
+
+  test('**ライブ表示の ID は 1 か所 (_ensureLiveId) からだけ発行する**', () {
+    final src = File('lib/main.dart').readAsStringSync();
+    // 定義 1 回 + _ensureLiveId からの呼び出し 1 回だけ。
+    expect('_issueLiveId()'.allMatches(src).length, 2);
+    expect(src, contains('_liveIdIssuing ??= _issueLiveId()'));
+  });
 }

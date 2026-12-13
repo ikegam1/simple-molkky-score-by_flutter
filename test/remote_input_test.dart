@@ -23,6 +23,7 @@ void main() {
     int player = 2,
     String? thrower,
     int seq = 5,
+    String? session,
   }) => RemoteCommand(
     type: type,
     value: value,
@@ -31,6 +32,7 @@ void main() {
     expectedPlayerIndex: player,
     expectedThrowerId: thrower,
     expectedSeq: seq,
+    expectedSession: session,
   );
 
   RemoteHostState withHost({
@@ -43,6 +45,8 @@ void main() {
     bool waitingSecondDigit = false,
     int seq = 5,
     bool hostDialogOpen = false,
+    String? session,
+    bool tokenReused = false,
   }) => RemoteHostState(
     setIndex: setIndex,
     turn: turn,
@@ -53,6 +57,8 @@ void main() {
     waitingSecondDigit: waitingSecondDigit,
     seq: seq,
     hostDialogOpen: hostDialogOpen,
+    session: session,
+    tokenReused: tokenReused,
   );
 
   group('入れるか捨てるか', () {
@@ -231,6 +237,83 @@ void main() {
         annotation: 3,
       );
       expect(RemoteCommand.fromMap(miss.toMap())!.annotation, 0);
+    });
+  });
+
+  group('同じ入力用 URL を次の試合に付け替える', () {
+    test('**前の回に押した入力は、新しい回に入らない**', () {
+      // 新しい試合は通し番号が 0 から。中断した試合の再開は liveId も同じ。
+      // 番号・セット・番がたまたま合っても、回が違えば捨てる。
+      final h = withHost(session: 'NEW', tokenReused: true);
+      expect(decideRemoteCommand(cmd(session: 'OLD'), h), RemoteDecision.stale);
+      expect(
+        decideRemoteCommand(cmd(session: 'NEW'), h),
+        RemoteDecision.applyScore,
+      );
+    });
+
+    test('付け替えたあとは、どの回か分からない入力 (古い子機ページ) を入れない', () {
+      expect(
+        decideRemoteCommand(cmd(), withHost(session: 'NEW', tokenReused: true)),
+        RemoteDecision.stale,
+      );
+      expect(
+        decideRemoteCommand(cmd(), withHost(session: 'NEW')),
+        RemoteDecision.applyScore,
+        reason: '付け替えていなければ今までどおり',
+      );
+    });
+
+    test('expectedSession を送り・読み取る', () {
+      final m = cmd(session: 'S1').toMap();
+      expect(m['expectedSession'], 'S1');
+      expect(RemoteCommand.fromMap(m)!.expectedSession, 'S1');
+      expect(cmd().toMap().containsKey('expectedSession'), isFalse);
+      expect(RemoteCommand.fromMap({...m, 'expectedSession': 5}), isNull);
+    });
+
+    test('回の ID は毎回違う', () {
+      expect(generateRemoteSession(), isNot(generateRemoteSession()));
+      expect(generateRemoteSession(), hasLength(12));
+    });
+
+    test('**離れてから 3 分以内・期限内なら使い回す**', () {
+      final t0 = DateTime(2026, 12, 13, 10);
+      RemoteTokenCarry carry({DateTime? expires}) => RemoteTokenCarry(
+        token: 'T',
+        expiresAt: expires ?? t0.add(const Duration(hours: 24)),
+        releasedAt: t0,
+      );
+      expect(carry().canReuse(t0.add(const Duration(minutes: 3))), isTrue);
+      expect(
+        carry().canReuse(t0.add(const Duration(minutes: 3, seconds: 1))),
+        isFalse,
+      );
+      expect(
+        carry(
+          expires: t0.add(const Duration(minutes: 1)),
+        ).canReuse(t0.add(const Duration(minutes: 2))),
+        isFalse,
+        reason: 'URL の期限が切れていたら使わない',
+      );
+    });
+
+    test('控えは 1 回しか取り出せない', () {
+      final t0 = DateTime(2026, 12, 13, 10);
+      RemoteTokenCarry.pending = RemoteTokenCarry(
+        token: 'T',
+        expiresAt: t0.add(const Duration(hours: 1)),
+        releasedAt: t0,
+      );
+      expect(RemoteTokenCarry.take(t0)?.token, 'T');
+      expect(RemoteTokenCarry.take(t0), isNull);
+      RemoteTokenCarry.pending = RemoteTokenCarry(
+        token: 'T',
+        expiresAt: t0.add(const Duration(hours: 1)),
+        releasedAt: t0,
+      );
+      expect(RemoteTokenCarry.take(t0.add(const Duration(minutes: 4))), isNull);
+      expect(RemoteTokenCarry.pending, isNull, reason: '古い控えは捨てる');
     });
   });
 }

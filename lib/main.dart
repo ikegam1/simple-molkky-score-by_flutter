@@ -158,9 +158,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.3+187';
+const String _kAppVersion = '2.0.4+188';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.3';
+const String _kDisplayVersion = 'v2.0.4';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -3462,6 +3462,16 @@ class _GameScreenState extends State<GameScreen>
   /// 入力用 URL の期限。
   DateTime? _remoteExpiresAt;
 
+  /// 入力用 URL を前の試合から付け替えて使っている ([RemoteHostState.tokenReused])。
+  bool _remoteTokenReused = false;
+
+  /// いまの受け付けの回 ([RemoteHostState.session])。
+  String? _remoteSession;
+
+  /// 前の試合の URL を付け替えている途中なら、その控えと処理。
+  RemoteTokenCarry? _reattachCarry;
+  Future<void>? _reattachFuture;
+
   /// ライブ表示に最後に送った状態。変わったら送り直す (セットの確定待ち
   /// など、個別に同期を呼んでいない変化も子機に届けるため)。
   String? _lastLiveKey;
@@ -3516,6 +3526,18 @@ class _GameScreenState extends State<GameScreen>
       }
     }
     HardwareKeyboard.instance.addHandler(_onKeyEvent);
+    // 前の試合の入力用 URL が使えるなら、この試合に付け替える。
+    final carry = RemoteTokenCarry.take(DateTime.now());
+    if (carry != null) {
+      // 付け替えの途中は 📱 から新しく発行させない (競合するので)。
+      _reattachCarry = carry;
+      _remoteIssuing = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _reattachFuture = _reattachRemote(carry);
+        unawaited(_reattachFuture);
+      });
+    }
     // 試合画面に入った時点で控えておく。以降は投擲・取り消し・セット切替の
     // たびに更新し、試合が終わったら消す。
     _persistMatchSnapshot();
@@ -3525,9 +3547,32 @@ class _GameScreenState extends State<GameScreen>
   void dispose() {
     _remoteSub?.cancel();
     // 画面を離れたら子機からの入力は受けない (受け手がいなくなるので)。
-    final token = _remoteToken;
+    // **URL は控えておく。** [kRemoteReuseWindow] 内に次の試合を始めたら、
+    // 子機は同じ画面のまま新しい試合に入力できる (利用者の要望 2026-12-13)。
+    //
+    // **付け替えの途中で閉じたら、付け替えが終わってから止める。** 先に
+    // 止めると、遅れて届いた付け替えで受け付けが再開したままになる
+    // (codex 指摘 2026-12-13)。受け付けのオン/オフも控えのものを使う。
+    final carrying = _reattachCarry;
+    final token = carrying?.token ?? _remoteToken;
+    final expires = carrying?.expiresAt ?? _remoteExpiresAt;
+    final enabled = carrying?.enabled ?? _remoteEnabled;
     if (token != null) {
-      unawaited(_remoteService.setEnabled(token, false).catchError((_) {}));
+      final before = _reattachFuture ?? Future<void>.value();
+      final release = before
+          .catchError((_) {})
+          .then((_) => _remoteService.release(token))
+          .catchError((_) {});
+      unawaited(release);
+      if (expires != null) {
+        RemoteTokenCarry.pending = RemoteTokenCarry(
+          token: token,
+          expiresAt: expires,
+          releasedAt: DateTime.now(),
+          release: release,
+          enabled: enabled,
+        );
+      }
     }
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _blinkController.dispose();
@@ -4741,7 +4786,7 @@ class _GameScreenState extends State<GameScreen>
     if (confirmed != true || !mounted) return;
     setState(() => _liveIssuing = true);
     try {
-      final id = await _issueLiveId();
+      final id = await _ensureLiveId();
       if (!mounted) return;
       setState(() => _liveId = id);
       _showLiveUrlDialog(id);
@@ -4840,7 +4885,24 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
+  /// 発行中のライブ表示用 ID。
+  Future<String>? _liveIdIssuing;
+
+  /// ライブ表示用の ID を返す。無ければ発行する。
+  ///
+  /// **同時に呼ばれても 1 つだけ発行する。** 入力用 URL の引き継ぎと
+  /// 「ライブ表示 URL」ボタンが重なると、別々の ID ができて片方の表示が
+  /// 止まっていた (codex 指摘 2026-12-13)。
+  Future<String> _ensureLiveId() {
+    final id = _liveId;
+    if (id != null) return Future<String>.value(id);
+    return _liveIdIssuing ??= _issueLiveId().whenComplete(() {
+      _liveIdIssuing = null;
+    });
+  }
+
   /// ライブ表示用の ID を発行する (見る用・入力用の共通)。
+  /// 直接呼ばずに [_ensureLiveId] を使う。
   Future<String> _issueLiveId() async {
     // **持ち主を書く。** ルールで「持ち主だけが書き換えられる」ようにする
     // ため。匿名ログインがまだなら先に済ませる。
@@ -4897,7 +4959,67 @@ class _GameScreenState extends State<GameScreen>
       seq: _inputSeq,
       // 親機の上にダイアログ (投げ順の変更・設定など) が開いている。
       hostDialogOpen: !(ModalRoute.of(context)?.isCurrent ?? true),
+      session: _remoteSession,
+      tokenReused: _remoteTokenReused,
     );
+  }
+
+  /// 前の試合の入力用 URL を、この試合に付け替える。
+  ///
+  /// 順番が大事: 前の画面の「止める」書き込みを待つ → 残っている入力を
+  /// 入れずに消す → 新しい試合に付け替えて受け付けを再開 → 聞き始める。
+  /// 失敗したら黙ってやめる (親機の 📱 から新しく発行できる)。
+  Future<void> _reattachRemote(RemoteTokenCarry carry) async {
+    // **閉じられたら、その時点でやめる。** 止める書き込みは dispose が
+    // この処理の終わりを待ってから行う。
+    try {
+      await carry.release;
+      if (!mounted) return;
+      final liveId = await _ensureLiveId();
+      if (!mounted) return;
+      await _remoteService.clearCommands(carry.token);
+      if (!mounted) return;
+      // 新しい回。前の回に押された入力 (遅れて届いたもの) は弾く。
+      final session = generateRemoteSession();
+      // 受け付けを止めていたなら、止めたまま付け替える。
+      await _remoteService.reattach(
+        carry.token,
+        liveId,
+        session: session,
+        enabled: carry.enabled,
+      );
+      if (!mounted) return;
+      setState(() {
+        _liveId = liveId;
+        _remoteToken = carry.token;
+        _remoteExpiresAt = carry.expiresAt;
+        _remoteEnabled = carry.enabled;
+        _remoteSession = session;
+        _remoteTokenReused = true;
+        _remoteHandled.clear();
+      });
+      _syncLiveMatch();
+      await _remoteSub?.cancel();
+      _remoteSub = _remoteService
+          .watchCommands(carry.token)
+          .listen(_onRemoteCommands, onError: (_) {});
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('前の試合の入力用URLを引き継ぎました'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } catch (_) {
+      // 引き継げなければ黙ってやめる (📱 から新しく発行できる)。
+    } finally {
+      if (mounted) {
+        setState(() {
+          _reattachCarry = null;
+          _remoteIssuing = false;
+        });
+      }
+    }
   }
 
   void _onRemoteCommands(
@@ -4937,6 +5059,8 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Future<void> _onRemoteButtonTap() async {
+    // 発行中・前の試合の URL を付け替えている途中は待ってもらう。
+    if (_remoteIssuing) return;
     final expires = _remoteExpiresAt;
     if (_remoteToken != null &&
         expires != null &&
@@ -4949,14 +5073,16 @@ class _GameScreenState extends State<GameScreen>
     _remoteSub = null;
     setState(() => _remoteIssuing = true);
     try {
-      final liveId = _liveId ?? await _issueLiveId();
+      final liveId = await _ensureLiveId();
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) throw StateError('ログインできませんでした');
       final expiresAt = DateTime.now().add(const Duration(hours: 24));
+      final session = generateRemoteSession();
       final token = await _remoteService.issueToken(
         liveId: liveId,
         ownerUid: uid,
         expiresAt: expiresAt,
+        session: session,
       );
       if (!mounted) return;
       setState(() {
@@ -4964,6 +5090,8 @@ class _GameScreenState extends State<GameScreen>
         _remoteToken = token;
         _remoteExpiresAt = expiresAt;
         _remoteEnabled = true;
+        _remoteSession = session;
+        _remoteTokenReused = false;
       });
       _syncLiveMatch();
       _remoteSub = _remoteService
@@ -5061,7 +5189,9 @@ class _GameScreenState extends State<GameScreen>
                           '見せる相手に気をつけてください。\n'
                           '※ OBS 用の「ライブ表示 URL」とは別の URL です。'
                           'OBS には入力用ではなくライブ表示の URL を使ってください。\n'
-                          '※ この試合の画面を閉じると受け付けを止めます。',
+                          '※ この試合の画面を閉じると受け付けを止めます。'
+                          '閉じてから3分以内に次の試合を始めると、同じ URL を'
+                          'そのまま使えます。',
                           style: TextStyle(
                             fontSize: 11,
                             color: context.colors.inkMuted,
