@@ -29,9 +29,13 @@ class RemotePadPage extends StatefulWidget {
     this.newId,
     this.signIn,
     this.now,
+    this.version,
   });
 
   final String token;
+
+  /// 画面に出す版の番号 (例 `v2.0.6`)。どの版が動いているか分かるように。
+  final String? version;
 
   /// 以下はテストで差し替える。省略時は Firestore を使う。
   final Stream<RemoteTokenInfo?> Function(String token)? watchToken;
@@ -447,7 +451,10 @@ class _RemotePadPageState extends State<RemotePadPage> {
             padding: const EdgeInsets.only(right: AppSpace.md),
             child: Center(
               child: Text(
-                'Easy Molkky Score',
+                widget.version == null
+                    ? 'Easy Molkky Score'
+                    : 'Easy Molkky Score ${widget.version}',
+                key: const ValueKey<String>('remote-version'),
                 style: TextStyle(fontSize: 12, color: c.inkMuted),
               ),
             ),
