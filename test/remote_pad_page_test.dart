@@ -13,6 +13,7 @@ void main() {
   late StreamController<RemoteTokenInfo?> tokenCtl;
   late StreamController<LiveMatch?> matchCtl;
   late List<RemoteCommand> sent;
+  late List<String> watched;
 
   LiveMatch match({
     int players = 4,
@@ -21,6 +22,9 @@ void main() {
     bool isSetFinished = false,
     bool isEnded = false,
     List<int>? scores,
+    String liveId = 'live1234',
+    List<int> setsWon = const <int>[],
+    List<List<int>> recent = const <List<int>>[],
   }) {
     final names = [
       'Alice',
@@ -33,15 +37,15 @@ void main() {
       'Heidi',
     ];
     return LiveMatch(
-      liveId: 'live1234',
+      liveId: liveId,
       matchId: 'm1',
       players: <LivePlayer>[
         for (var i = 0; i < players; i++)
           LivePlayer(
             name: names[i],
             currentScore: scores?[i] ?? 10 + i,
-            setsWon: 0,
-            recentThrows: const <int>[],
+            setsWon: i < setsWon.length ? setsWon[i] : 0,
+            recentThrows: i < recent.length ? recent[i] : const <int>[],
             isDisqualified: false,
             consecutiveMisses: i == 2 ? 2 : 0,
           ),
@@ -68,6 +72,7 @@ void main() {
     tokenCtl = StreamController<RemoteTokenInfo?>.broadcast();
     matchCtl = StreamController<LiveMatch?>.broadcast();
     sent = <RemoteCommand>[];
+    watched = <String>[];
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.light,
@@ -75,7 +80,10 @@ void main() {
           token: 'TOKENtoken234567890ABCDE',
           signIn: () async {},
           watchToken: (_) => tokenCtl.stream,
-          watchMatch: (_) => matchCtl.stream,
+          watchMatch: (id) {
+            watched.add(id);
+            return matchCtl.stream;
+          },
           newId: (_) => 'cmd${sent.length + 1}',
           send: (_, id, cmd) async {
             sent.add(cmd);
@@ -94,7 +102,9 @@ void main() {
     bool enabled = true,
     LiveMatch? m,
   }) async {
-    tokenCtl.add(RemoteTokenInfo(liveId: 'live1234', enabled: enabled));
+    tokenCtl.add(
+      RemoteTokenInfo(liveId: 'live1234', enabled: enabled, session: 'S1'),
+    );
     await tester.pump();
     matchCtl.add(m ?? match());
     await tester.pump();
@@ -155,6 +165,7 @@ void main() {
       const RemoteTokenInfo(
         liveId: 'live1234',
         enabled: true,
+        session: 'S1',
         lastCommandId: 'cmd1',
         lastCommandApplied: true,
       ),
@@ -181,6 +192,7 @@ void main() {
       const RemoteTokenInfo(
         liveId: 'live1234',
         enabled: true,
+        session: 'S1',
         lastCommandId: 'cmd1',
         lastCommandApplied: true,
       ),
@@ -200,6 +212,7 @@ void main() {
       const RemoteTokenInfo(
         liveId: 'live1234',
         enabled: true,
+        session: 'S1',
         lastCommandId: 'cmd1',
         lastCommandApplied: false,
       ),
@@ -368,5 +381,127 @@ void main() {
       final r = tester.getRect(find.byKey(ValueKey<String>(k)));
       expect(r.bottom, lessThanOrEqualTo(568), reason: k);
     }
+  });
+
+  testWidgets('**直近 3 投と獲得セット数が出る**', (tester) async {
+    await pump(tester);
+    await feed(
+      tester,
+      m: match(
+        setsWon: const <int>[2, 0, 1],
+        recent: const <List<int>>[
+          <int>[5, 0, 12],
+          <int>[],
+          <int>[7],
+        ],
+      ),
+    );
+    expect(find.text('5 · 0 · 12'), findsOneWidget);
+    expect(find.text('★2'), findsOneWidget);
+    expect(find.text('★1'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('remote-sets-won')),
+      findsNWidgets(2),
+      reason: '0 セットの人には出さない',
+    );
+  });
+
+  testWidgets('8 人・直近 3 投・セット数があっても小さい画面に収まる', (tester) async {
+    await pump(tester, size: const Size(320, 568));
+    await feed(
+      tester,
+      m: match(
+        players: 8,
+        setsWon: const <int>[3, 3, 3, 3, 3, 3, 3, 3],
+        recent: List<List<int>>.filled(8, const <int>[12, 11, 10]),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    for (final k in ['remote-key-12', 'remote-undo', 'remote-miss']) {
+      final r = tester.getRect(find.byKey(ValueKey<String>(k)));
+      expect(r.bottom, lessThanOrEqualTo(568), reason: k);
+    }
+  });
+
+  testWidgets('押した入力に、受け付けの回を添える', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.pump();
+    expect(sent.single.expectedSession, 'S1');
+  });
+
+  testWidgets('**押して待っている間に回が変わったら送らない** (同じ試合の再開)', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-7')));
+    await tester.pump(const Duration(milliseconds: 50));
+    tokenCtl.add(
+      const RemoteTokenInfo(liveId: 'live1234', enabled: true, session: 'S2'),
+    );
+    await tester.pump();
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent, isEmpty);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.pump();
+    expect(sent.single.expectedSession, 'S2');
+  });
+
+  testWidgets('**親機が試合画面を離れたら「次の試合を待っています」で止める**', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    tokenCtl.add(
+      RemoteTokenInfo(
+        liveId: 'live1234',
+        enabled: false,
+        idle: true,
+        idleSince: DateTime.now(),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('次の試合が始まるのを待っています'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.pump();
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('待ち始めて 3 分を過ぎたら、新しい URL をもらうよう出す', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    tokenCtl.add(
+      RemoteTokenInfo(
+        liveId: 'live1234',
+        enabled: false,
+        idle: true,
+        idleSince: DateTime.now().subtract(const Duration(minutes: 4)),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining('新しい入力用 URL'), findsOneWidget);
+  });
+
+  testWidgets('**親機が次の試合に付け替えたら、新しい試合を見て入力できる**', (tester) async {
+    await pump(tester);
+    await feed(tester);
+    // 1 回目を押して待っている間に付け替わる → 前の試合の操作は捨てる。
+    await tester.tap(find.byKey(const ValueKey<String>('remote-key-7')));
+    await tester.pump(const Duration(milliseconds: 50));
+    tokenCtl.add(
+      const RemoteTokenInfo(liveId: 'next5678', enabled: true, session: 'S2'),
+    );
+    await tester.pump();
+    await tester.pump(kRemoteDoubleTapWindow);
+    expect(sent, isEmpty, reason: '前の試合を見て押したものは送らない');
+    expect(watched, <String>['live1234', 'next5678']);
+    // 前の試合の知らせが遅れて届いても使わない。
+    matchCtl.add(match());
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    matchCtl.add(match(liveId: 'next5678', turn: 1, current: 0));
+    await tester.pump();
+    expect(find.text('Alice の番'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
+    await tester.pump();
+    expect(sent.single.expectedSession, 'S2');
   });
 }

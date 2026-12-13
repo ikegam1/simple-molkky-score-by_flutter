@@ -29,10 +29,12 @@ class RemoteInputService {
     required String liveId,
     required String ownerUid,
     required DateTime expiresAt,
+    required String session,
   }) async {
     final token = generateRemoteToken();
     await _doc(token).set(<String, dynamic>{
       'liveId': liveId,
+      'session': session,
       'ownerUid': ownerUid,
       'enabled': true,
       'createdAt': FieldValue.serverTimestamp(),
@@ -44,6 +46,39 @@ class RemoteInputService {
   /// 受け付けのオン/オフ (親機)。
   Future<void> setEnabled(String token, bool enabled) =>
       _doc(token).update(<String, dynamic>{'enabled': enabled});
+
+  /// 試合画面を離れた (親機)。受け付けを止め、「次の試合を待っている」
+  /// ことを子機に知らせる。[kRemoteReuseWindow] 内に次の試合が始まれば
+  /// [reattach] で付け替える。
+  Future<void> release(String token) => _doc(token).update(<String, dynamic>{
+    'enabled': false,
+    'idle': true,
+    'idleSince': FieldValue.serverTimestamp(),
+  });
+
+  /// 同じ入力用 URL を次の試合 ([liveId]) に付け替えて、受け付けを再開する
+  /// (親機)。子機は liveId の変化を見て、新しい試合を表示する。
+  /// [session] は新しい受け付けの回。前の回に押された入力を親機が弾く。
+  Future<void> reattach(
+    String token,
+    String liveId, {
+    required String session,
+    bool enabled = true,
+  }) => _doc(token).update(<String, dynamic>{
+    'liveId': liveId,
+    'session': session,
+    'enabled': enabled,
+    'idle': false,
+  });
+
+  /// 前の試合のときに届いて残っている入力を、入れずに消す (親機)。
+  /// 付け替えの直後に呼ぶ。
+  Future<void> clearCommands(String token) async {
+    final q = await _commands(token).get();
+    for (final d in q.docs) {
+      await d.reference.delete();
+    }
+  }
 
   /// 届いた入力を古い順に流す (親機)。
   Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> watchCommands(
@@ -81,6 +116,9 @@ class RemoteInputService {
         expiresAt: (data['expiresAt'] as Timestamp?)?.toDate(),
         lastCommandId: data['lastCommandId'] as String?,
         lastCommandApplied: data['lastCommandApplied'] as bool?,
+        idle: (data['idle'] as bool?) ?? false,
+        session: data['session'] as String?,
+        idleSince: (data['idleSince'] as Timestamp?)?.toDate(),
       );
     });
   }
@@ -109,6 +147,9 @@ class RemoteTokenInfo {
     this.expiresAt,
     this.lastCommandId,
     this.lastCommandApplied,
+    this.idle = false,
+    this.idleSince,
+    this.session,
   });
 
   final String liveId;
@@ -118,6 +159,22 @@ class RemoteTokenInfo {
   /// 親機が最後に処理した入力の ID と、入れたか (true) 捨てたか (false)。
   final String? lastCommandId;
   final bool? lastCommandApplied;
+
+  /// 親機が試合画面を離れ、次の試合を待っている。
+  final bool idle;
+
+  /// 待ち始めた時刻 (サーバの時刻)。書き込みの直後は null のことがある。
+  final DateTime? idleSince;
+
+  /// 受け付けの回。親機が発行・付け替えのたびに変える。子機は押したときの
+  /// 値を [RemoteCommand.expectedSession] に入れて送る。
+  final String? session;
+
+  /// 待ち始めてから [kRemoteReuseWindow] を過ぎた (もう付け替えられない)。
+  bool idleExpired(DateTime now) =>
+      idle &&
+      idleSince != null &&
+      now.difference(idleSince!) > kRemoteReuseWindow;
 
   bool get isExpired =>
       expiresAt != null && expiresAt!.isBefore(DateTime.now());

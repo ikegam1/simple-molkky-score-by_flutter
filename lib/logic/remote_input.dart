@@ -31,6 +31,16 @@ String generateRemoteToken([Random? random]) {
   return sb.toString();
 }
 
+/// 受け付けの回の ID ([RemoteTokenInfo.session])。発行・付け替えのたびに作る。
+String generateRemoteSession([Random? random]) {
+  final rand = random ?? Random.secure();
+  final sb = StringBuffer();
+  for (var i = 0; i < 12; i++) {
+    sb.write(_tokenChars[rand.nextInt(_tokenChars.length)]);
+  }
+  return sb.toString();
+}
+
 /// 入力用 URL。
 String remoteInputUrl(String token) =>
     'https://easy-molkky-score.ikegam1.com/#/remote/$token';
@@ -54,6 +64,7 @@ class RemoteCommand {
     required this.expectedSeq,
     this.expectedThrowerId,
     this.annotation = 0,
+    this.expectedSession,
   });
 
   final RemoteCommandType type;
@@ -76,6 +87,15 @@ class RemoteCommand {
   /// ミス (0 点) と取り消しでは常に 0。
   final int annotation;
 
+  /// 押したときに子機が見ていた「受け付けの回」([RemoteTokenInfo.session])。
+  ///
+  /// **同じ入力用 URL を次の試合に付け替える** ([kRemoteReuseWindow]) ので、
+  /// 前の回に押した入力が新しい回に入らないよう照合する。新しい試合は
+  /// 通し番号が 0 から始まるので、番号だけでは見分けられない。中断した
+  /// 試合の再開では liveId も同じなので、liveId でも見分けられない
+  /// (codex 指摘 2026-12-13)。古い子機ページは送ってこないので null。
+  final String? expectedSession;
+
   Map<String, dynamic> toMap() => <String, dynamic>{
     'type': type.name,
     'value': value,
@@ -85,6 +105,7 @@ class RemoteCommand {
     'expectedThrowerId': expectedThrowerId,
     'expectedSeq': expectedSeq,
     'annotation': annotation,
+    if (expectedSession != null) 'expectedSession': expectedSession,
   };
 
   /// 読めないものは null (捨てる)。
@@ -107,6 +128,8 @@ class RemoteCommand {
     }
     if (player is! int) return null;
     if (thrower != null && thrower is! String) return null;
+    final session = map['expectedSession'];
+    if (session != null && session is! String) return null;
     if (value < 0 || value > 12) return null;
     return RemoteCommand(
       type: type,
@@ -118,6 +141,7 @@ class RemoteCommand {
       expectedSeq: seq,
       // ミスと取り消しに印は付かない。
       annotation: (type == RemoteCommandType.score && value > 0) ? ann : 0,
+      expectedSession: session as String?,
     );
   }
 }
@@ -134,6 +158,8 @@ class RemoteHostState {
     required this.waitingSecondDigit,
     required this.seq,
     this.hostDialogOpen = false,
+    this.session,
+    this.tokenReused = false,
   });
 
   final int setIndex;
@@ -161,6 +187,14 @@ class RemoteHostState {
   /// 親機で何かのダイアログ (投げ順の変更・設定など) が開いている。
   /// その間に点が入ると、ダイアログの確定で記録が食い違う。
   final bool hostDialogOpen;
+
+  /// いまの受け付けの回。子機の [RemoteCommand.expectedSession] と比べる。
+  final String? session;
+
+  /// この入力用 URL を前の試合から付け替えて (または再開して) 使っている。
+  /// そのときは**どの試合を見て押したか分からない入力 (古い子機ページ) は
+  /// 入れない。**
+  final bool tokenReused;
 
   /// セット最初の投擲の前。ここで取り消すと親機は投げ順の変更を
   /// 出すので、子機からの取り消しは受けない。
@@ -190,6 +224,12 @@ RemoteDecision decideRemoteCommand(RemoteCommand cmd, RemoteHostState host) {
   // **親機で打っている途中の「1」を壊さない。** ここで入れると、待っていた
   // 1 が黙って消える (親機の入力の都合を子機が上書きしてしまう)。
   if (host.waitingSecondDigit) return RemoteDecision.busy;
+  // 前の試合を見て押した入力 (付け替えの前後に届いたもの)。
+  if (cmd.expectedSession == null
+      ? host.tokenReused
+      : cmd.expectedSession != host.session) {
+    return RemoteDecision.stale;
+  }
   if (cmd.expectedSeq != host.seq ||
       cmd.expectedSet != host.setIndex ||
       cmd.expectedTurn != host.turn ||
@@ -231,3 +271,50 @@ String annotationLabel(int annotation) => switch (annotation) {
   4 => '飛ばし',
   _ => '',
 };
+
+/// 試合が終わってトップに戻ったあと、**この時間内に次の試合を始めれば
+/// 同じ入力用 URL をそのまま使う** (利用者の要望 2026-12-13: 毎回 QR を
+/// 読ませない)。過ぎたら新しく発行する。
+const Duration kRemoteReuseWindow = Duration(minutes: 3);
+
+/// 試合画面を離れたときに控えておく入力用 URL。
+///
+/// **アプリの中 (メモリ) にだけ持つ。** アプリを閉じたら使い回さない。
+class RemoteTokenCarry {
+  RemoteTokenCarry({
+    required this.token,
+    required this.expiresAt,
+    required this.releasedAt,
+    this.release,
+    this.enabled = true,
+  });
+
+  final String token;
+  final DateTime expiresAt;
+
+  /// 試合画面を離れた時刻。
+  final DateTime releasedAt;
+
+  /// 「受け付けを止める」書き込み。付け替えはこれを待ってから行う
+  /// (止める書き込みが後から届いて、新しい試合の受け付けを止めないように)。
+  final Future<void>? release;
+
+  /// 離れたときに受け付けていたか。止めていたなら止めたまま付け替える。
+  final bool enabled;
+
+  /// [now] の時点で、次の試合に付け替えてよいか。
+  bool canReuse(DateTime now) =>
+      now.difference(releasedAt) <= kRemoteReuseWindow &&
+      now.isBefore(expiresAt);
+
+  /// いま控えているもの。次の試合画面が取り出して消す。
+  static RemoteTokenCarry? pending;
+
+  /// 控えを取り出す。使えなければ null (控えは消える)。
+  static RemoteTokenCarry? take(DateTime now) {
+    final c = pending;
+    pending = null;
+    if (c == null || !c.canReuse(now)) return null;
+    return c;
+  }
+}
