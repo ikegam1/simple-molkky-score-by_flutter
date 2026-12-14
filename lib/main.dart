@@ -32,6 +32,7 @@ import 'logic/score_label.dart';
 import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
 import 'logic/throw_edit.dart';
+import 'logic/running_total.dart';
 import 'widgets/match_result_card.dart';
 import 'ui/app_colors.dart';
 import 'ui/app_theme.dart';
@@ -159,9 +160,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.8+192';
+const String _kAppVersion = '2.0.9+193';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.8';
+const String _kDisplayVersion = 'v2.0.9';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -8251,25 +8252,24 @@ class _GameScreenState extends State<GameScreen>
                     widget.match.currentSetIndex == 2;
                 if (hasScore) {
                   score = p.scoreHistory[turn - 1];
-                  if (isHyakinSet2) {
-                    final pSet1 =
-                        p.setFinalScores.isNotEmpty ? p.setFinalScores[0] : 0;
-                    final pTarget = 100 - pSet1;
-                    final pBurst = 75 - pSet1;
-                    int tmp = 0;
-                    for (int k = 0; k < turn; k++) {
-                      tmp += p.scoreHistory[k];
-                      if (tmp > pTarget) tmp = pBurst;
-                    }
-                    total = pSet1 + tmp;
-                  } else {
-                    int tmp = 0;
-                    for (int k = 0; k < turn; k++) {
-                      tmp += p.scoreHistory[k];
-                      if (tmp > 50) tmp = 25;
-                    }
-                    total = tmp;
-                  }
+                  final pSet1 =
+                      isHyakinSet2 && p.setFinalScores.isNotEmpty
+                          ? p.setFinalScores[0]
+                          : 0;
+                  total =
+                      pSet1 +
+                      runningTotalAfter(
+                        p,
+                        turn,
+                        target:
+                            isHyakinSet2
+                                ? 100 - pSet1
+                                : widget.match.targetScore,
+                        burstReset:
+                            isHyakinSet2
+                                ? 75 - pSet1
+                                : widget.match.burstResetScore,
+                      );
                 }
                 final fontSize = (cellW * 0.35).clamp(
                   11.0,
