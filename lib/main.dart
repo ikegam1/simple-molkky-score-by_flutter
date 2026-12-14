@@ -31,6 +31,7 @@ import 'logic/regular_players.dart';
 import 'logic/score_label.dart';
 import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
+import 'logic/throw_edit.dart';
 import 'widgets/match_result_card.dart';
 import 'ui/app_colors.dart';
 import 'ui/app_theme.dart';
@@ -158,9 +159,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.7+191';
+const String _kAppVersion = '2.0.8+192';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.7';
+const String _kDisplayVersion = 'v2.0.8';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -266,6 +267,9 @@ class L10n {
       'set_n': 'Set {n}',
       'set_n_short': 'SET {n}',
       'decisive_confirm_title': 'Finish the match?',
+      'throw_edit_title': 'Fix turn {turn}: {name}',
+      'throw_edit_done': 'Fixed turn {turn} for {name}: {from} → {to}',
+      'throw_edit_cancel': 'Cancel',
       'decisive_confirm_body':
           'This throw ends the match with {name} winning. Is that correct?',
       'decisive_confirm_draw':
@@ -417,6 +421,9 @@ class L10n {
       'set_n': '第 {n} セット',
       'set_n_short': 'SET {n}',
       'decisive_confirm_title': '試合を終わりにしますか？',
+      'throw_edit_title': '{turn}ターン目 {name} の点数を訂正',
+      'throw_edit_done': '{turn}ターン目 {name}: {from} → {to} に訂正しました',
+      'throw_edit_cancel': 'キャンセル',
       'decisive_confirm_body': 'この入力で {name} さんの勝利で決着が着きますが、よろしいですか？',
       'decisive_confirm_draw': 'この入力で引き分けで決着が着きますが、よろしいですか？',
       'decisive_confirm_ok': '決着にする',
@@ -3417,6 +3424,9 @@ class _GameScreenState extends State<GameScreen>
   // 勝利メッセージ用フラグ
   final Set<String> _playersBurstedThisSet = {}; // このセットでバーストしたプレイヤーのID
 
+  /// スコア表から過去の投擲を訂正するダイアログを開いている。
+  bool _editingThrow = false;
+
   // 経過秒タイマー
   int _elapsedSeconds = 0;
   Timer? _elapsedTimer;
@@ -5258,6 +5268,10 @@ class _GameScreenState extends State<GameScreen>
     // 伝播してしまい、複数回入力後に画面が戻ってしまう不具合が出る。
     if (event is! KeyDownEvent) return true;
 
+    // 過去の投擲を訂正している最中は、キーを消費するだけで何もしない
+    // (裏で投擲や Undo が進むと、訂正する対象がずれる)。
+    if (_editingThrow) return true;
+
     // Backspace → Undo（セット終了中は無効。ただしキーは消費する）
     if (key == LogicalKeyboardKey.backspace) {
       if (!isSetFinished) _undo();
@@ -5602,6 +5616,8 @@ class _GameScreenState extends State<GameScreen>
                 _tipRow('⬇️', '長押し＋下フリック', '◯囲み（同上）'),
                 _tipRow('⬅️', '長押し＋左フリック', '寄せ成功'),
                 _tipRow('➡️', '長押し＋右フリック', '飛ばし成功'),
+                const Divider(height: 16),
+                _tipRow('✏️', 'スコア表の点数を長押し', 'その投擲を訂正'),
               ],
             ),
             actions: [
@@ -5648,6 +5664,152 @@ class _GameScreenState extends State<GameScreen>
   /// 1 投取り消す。**実際に投擲を取り消したときだけ true** (2 桁入力の
   /// 待ちを捨てた・投げ順の変更を開いた・何も消せなかったときは false)。
   /// 子機への返事と入力元の数に使う (codex 指摘 2026-12-14)。
+  /// スコア表のセルを長押し → その投擲を訂正する (ユーザ要望 2026-12-15)。
+  ///
+  /// Undo は直前しか直せないので、セット内の好きな 1 投を直せるようにする。
+  /// 計算は lib/logic/throw_edit.dart (そのプレイヤーの投擲を先頭から投げ
+  /// 直す)。**セットの結果や失格が変わる訂正は断る** (Undo で入れ直す)。
+  Future<void> _editThrowAt(Player p, int turn) async {
+    if (isSetFinished || _editingThrow) return;
+    final index = turn - 1;
+    if (index < 0 || index >= p.scoreHistory.length) return;
+    final t = L10n.of(context);
+    _cancelPendingOne();
+    final setIndex = widget.match.currentSetIndex;
+    final seq = _inputSeq;
+    final oldPoints = p.scoreHistory[index];
+    _editingThrow = true;
+    final ThrowEditChoice? choice;
+    try {
+      choice = await showDialog<ThrowEditChoice>(
+        context: context,
+        builder:
+            (ctx) => _ThrowEditDialog(
+              title: t.get(
+                'throw_edit_title',
+                args: {'turn': '$turn', 'name': p.displayName},
+              ),
+              currentPoints: oldPoints,
+            ),
+      );
+    } finally {
+      _editingThrow = false;
+    }
+    if (!mounted || choice == null) return;
+    // ダイアログの裏で状況が変わっていたら (子機の入力・時間切れ) 触らない。
+    if (isSetFinished ||
+        seq != _inputSeq ||
+        setIndex != widget.match.currentSetIndex ||
+        index >= p.scoreHistory.length ||
+        p.scoreHistory[index] != oldPoints) {
+      return;
+    }
+    final isHyakin2 =
+        widget.match.type == MatchType.hyakin &&
+        widget.match.currentSetIndex == 2;
+    final outcome = editThrow(
+      player: p,
+      index: index,
+      newPoints: choice.hillu37 ? 0 : choice.points,
+      newHillu37: choice.hillu37,
+      match: widget.match,
+      hyakinSet1Score:
+          isHyakin2
+              ? (p.setFinalScores.isNotEmpty ? p.setFinalScores.first : 0)
+              : null,
+    );
+    // スコア表の記録 (ターンの記録か、進行中のターン) と、試合を通した
+    // 記録の該当箇所を先に確かめる。**合わなければ何も変えない。**
+    final inProgress =
+        turn == currentTurnInSet && turnInProgressScores.containsKey(p.id);
+    TurnRecord? record;
+    if (!inProgress) {
+      for (final r in widget.match.currentSetRecord.turns) {
+        if (r.turnNumber == turn && r.scores.containsKey(p.id)) record = r;
+      }
+    }
+    final recordedPoints =
+        inProgress ? turnInProgressScores[p.id] : record?.scores[p.id];
+    final systemCalc =
+        inProgress
+            ? systemCalculatedIds.contains(p.id)
+            : (record?.systemCalculatedPlayerIds.contains(p.id) ?? true);
+    final matchIdx = p.matchScoreHistory.length - p.scoreHistory.length + index;
+    final rejection =
+        outcome.rejection ??
+        ((recordedPoints != oldPoints ||
+                systemCalc ||
+                matchIdx < 0 ||
+                p.matchScoreHistory[matchIdx] != oldPoints)
+            ? ThrowEditRejection.noRecord
+            : null);
+    if (rejection != null) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(throwEditRejectionMessage(rejection)),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+    final r = outcome.result!;
+    final newPoints = r.scoreHistory[index];
+    final ann = newPoints == 0 ? 0 : choice.annotation;
+    setState(() {
+      // 子機から、訂正前の状態を見て送られた入力を弾く。
+      _inputSeq++;
+      p.scoreHistory = r.scoreHistory;
+      p.scoreSnapshot = r.scoreSnapshot;
+      p.missSnapshot = r.missSnapshot;
+      p.currentScore = r.currentScore;
+      p.consecutiveMisses = r.consecutiveMisses;
+      p.isDisqualified = r.isDisqualified;
+      p.matchScoreHistory[matchIdx] = newPoints;
+      if (inProgress) {
+        turnInProgressScores[p.id] = newPoints;
+        if (ann == 0) {
+          _turnAnnotations.remove(p.id);
+        } else {
+          _turnAnnotations[p.id] = ann;
+        }
+      } else {
+        record!.scores[p.id] = newPoints;
+        if (ann == 0) {
+          record.scoreAnnotations.remove(p.id);
+        } else {
+          record.scoreAnnotations[p.id] = ann;
+        }
+      }
+      if (r.bursted) {
+        _playersBurstedThisSet.add(p.id);
+      } else {
+        _playersBurstedThisSet.remove(p.id);
+      }
+    });
+    _syncLiveMatch();
+    _persistMatchSnapshot();
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          t.get(
+            'throw_edit_done',
+            args: {
+              'turn': '$turn',
+              'name': p.displayName,
+              'from': '$oldPoints',
+              'to': choice.hillu37 ? '37↓25' : '$newPoints',
+            },
+          ),
+        ),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
   bool _undo() {
     if (isSetFinished) return false;
     // 2 桁入力を待っている最中の Undo は「いま押した 1 を取り消したい」という
@@ -8139,51 +8301,64 @@ class _GameScreenState extends State<GameScreen>
                       width: playerColW,
                       child: Row(
                         children: [
-                          Container(
-                            width: cellW,
-                            alignment: Alignment.center,
-                            decoration:
-                                isNextThrow
-                                    ? BoxDecoration(
-                                      border: Border.all(
-                                        color: nextThrowBorderColor,
-                                        width: 2,
-                                      ),
-                                    )
+                          // 長押しでこの投擲を訂正する (ユーザ要望 2026-12-15)。
+                          GestureDetector(
+                            key: ValueKey<String>('score-cell-${p.id}-$turn'),
+                            behavior: HitTestBehavior.opaque,
+                            onLongPress:
+                                hasScore && !isSetFinished
+                                    ? () => _editThrowAt(p, turn)
                                     : null,
-                            child: Builder(
-                              builder: (_) {
-                                if (!hasScore || isFault) {
-                                  return Text(
-                                    isFault ? '―' : '',
+                            child: Container(
+                              width: cellW,
+                              alignment: Alignment.center,
+                              decoration:
+                                  isNextThrow
+                                      ? BoxDecoration(
+                                        border: Border.all(
+                                          color: nextThrowBorderColor,
+                                          width: 2,
+                                        ),
+                                      )
+                                      : null,
+                              child: Builder(
+                                builder: (_) {
+                                  if (!hasScore || isFault) {
+                                    return Text(
+                                      isFault ? '―' : '',
+                                      style: TextStyle(
+                                        fontSize: fontSize,
+                                        color: textColor,
+                                        fontWeight:
+                                            isFault ? FontWeight.bold : null,
+                                      ),
+                                    );
+                                  }
+                                  final turns =
+                                      widget.match.currentSetRecord.turns;
+                                  // **ターン番号で探す。** 古い版で始めた試合は
+                                  // 記録に欠番があり、添字とずれることがある。
+                                  var pastAnn = 0;
+                                  for (final r in turns) {
+                                    if (r.turnNumber == turn) {
+                                      pastAnn = r.scoreAnnotations[p.id] ?? 0;
+                                    }
+                                  }
+                                  final ann =
+                                      isCurrent
+                                          ? (_turnAnnotations[p.id] ?? 0)
+                                          : pastAnn;
+                                  return _annotatedScoreWidget(
+                                    context,
+                                    score,
+                                    ann,
                                     style: TextStyle(
                                       fontSize: fontSize,
                                       color: textColor,
-                                      fontWeight:
-                                          isFault ? FontWeight.bold : null,
                                     ),
                                   );
-                                }
-                                final turns =
-                                    widget.match.currentSetRecord.turns;
-                                final ann =
-                                    isCurrent
-                                        ? (_turnAnnotations[p.id] ?? 0)
-                                        : (turns.length >= turn
-                                            ? (turns[turn - 1]
-                                                    .scoreAnnotations[p.id] ??
-                                                0)
-                                            : 0);
-                                return _annotatedScoreWidget(
-                                  context,
-                                  score,
-                                  ann,
-                                  style: TextStyle(
-                                    fontSize: fontSize,
-                                    color: textColor,
-                                  ),
-                                );
-                              },
+                                },
+                              ),
                             ),
                           ),
                           Container(
@@ -9961,9 +10136,189 @@ class _HelpSection extends StatelessWidget {
   }
 }
 
+/// 訂正ダイアログで選んだ点数。
+class ThrowEditChoice {
+  const ThrowEditChoice({
+    required this.points,
+    this.annotation = 0,
+    this.hillu37 = false,
+  });
+
+  final int points;
+
+  /// 印。0=なし 1=◯ 2=□ 3=寄せ 4=飛ばし。
+  final int annotation;
+
+  /// 37 点ルールの投擲にする。
+  final bool hillu37;
+}
+
+/// 過去の投擲を訂正するダイアログ。
+///
+/// **点数ボタンの操作は試合画面と同じ** (ユーザ要望 2026-12-15):
+/// タップで確定、0.3 秒以内にもう一度で◯、長押し+フリックで印、
+/// 0 を長押し+上フリックで 37 点ルール。
+class _ThrowEditDialog extends StatefulWidget {
+  const _ThrowEditDialog({required this.title, required this.currentPoints});
+
+  final String title;
+  final int currentPoints;
+
+  @override
+  State<_ThrowEditDialog> createState() => _ThrowEditDialogState();
+}
+
+class _ThrowEditDialogState extends State<_ThrowEditDialog> {
+  /// 1 回目のタップを、もう一度押されるか (◯) 見るまで待つ。
+  Timer? _tapTimer;
+  int? _tapNum;
+  bool _done = false;
+  OverlayEntry? _pickerEntry;
+  final ValueNotifier<int> _pickerAnnotation = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _tapTimer?.cancel();
+    _pickerEntry?.remove();
+    _pickerAnnotation.dispose();
+    super.dispose();
+  }
+
+  /// 閉じる。**このダイアログが最前面のときだけ** (時間切れの知らせなど、
+  /// 上に別のダイアログが重なっていたら、そちらを閉じてしまう)。
+  void _close([ThrowEditChoice? c]) {
+    if (_done) return;
+    _tapTimer?.cancel();
+    _tapTimer = null;
+    _pickerEntry?.remove();
+    _pickerEntry = null;
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    _done = true;
+    Navigator.of(context).pop(c);
+  }
+
+  void _finish(ThrowEditChoice c) => _close(c);
+
+  void _onTap(int num) {
+    if (_tapTimer != null && _tapNum == num) {
+      _finish(ThrowEditChoice(points: num, annotation: 1));
+      return;
+    }
+    _tapTimer?.cancel();
+    _tapNum = num;
+    _tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) _finish(ThrowEditChoice(points: num));
+    });
+  }
+
+  void _onLongPressStart(LongPressStartDetails d) {
+    _tapTimer?.cancel();
+    _tapTimer = null;
+    _pickerAnnotation.value = 0;
+    _pickerEntry?.remove();
+    _pickerEntry = OverlayEntry(
+      builder:
+          (_) => _AnnotationPicker(
+            center: d.globalPosition,
+            pickerAnnotation: _pickerAnnotation,
+            onDismiss: () {
+              _pickerEntry?.remove();
+              _pickerEntry = null;
+              _pickerAnnotation.value = 0;
+            },
+          ),
+    );
+    Overlay.of(context).insert(_pickerEntry!);
+  }
+
+  static int _annotationFromOffset(Offset offset) {
+    const threshold = 22.0;
+    if (offset.distance < threshold) return 0;
+    if (offset.dy.abs() >= offset.dx.abs()) return offset.dy < 0 ? 2 : 1;
+    return offset.dx < 0 ? 3 : 4;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = L10n.of(context);
+    return AlertDialog(
+      title: Text(widget.title, style: const TextStyle(fontSize: 16)),
+      // 横画面など背の低い端末でも 0 まで押せるよう、スクロールできるようにする。
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 280,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '${widget.currentPoints} →',
+                key: const ValueKey<String>('throw-edit-current'),
+                style: TextStyle(fontSize: 14, color: context.colors.inkMuted),
+              ),
+              const SizedBox(height: AppSpace.sm),
+              GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 4,
+                mainAxisSpacing: 6,
+                crossAxisSpacing: 6,
+                childAspectRatio: 1.2,
+                children: <Widget>[
+                  for (var num = 1; num <= 12; num++)
+                    _PinButton(
+                      key: ValueKey<String>('throw-edit-$num'),
+                      num: num,
+                      fontSize: 20,
+                      onTap: (_) => _onTap(num),
+                      onLongPressStart: _onLongPressStart,
+                      onLongPressMoveUpdate: (d) {
+                        _pickerAnnotation.value = _annotationFromOffset(
+                          d.offsetFromOrigin,
+                        );
+                      },
+                      onLongPressEnd: (_) {
+                        _finish(
+                          ThrowEditChoice(
+                            points: num,
+                            annotation: _pickerAnnotation.value,
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                key: const ValueKey<String>('throw-edit-0'),
+                child: _FaultButtonWithHillu37(
+                  minHeight: 44,
+                  fontSize: 16,
+                  onFault: () => _finish(const ThrowEditChoice(points: 0)),
+                  onHillu37:
+                      () => _finish(
+                        const ThrowEditChoice(points: 0, hillu37: true),
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => _close(),
+          child: Text(t.get('throw_edit_cancel')),
+        ),
+      ],
+    );
+  }
+}
+
 // ─── ピンボタン（押下ビジュアル / 長押しフリックでアノテーション選択）──────────
 class _PinButton extends StatefulWidget {
   const _PinButton({
+    super.key,
     required this.num,
     required this.fontSize,
     this.onTap,
