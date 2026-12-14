@@ -99,8 +99,8 @@ void main() {
     final src = File('lib/main.dart').readAsStringSync();
     final submit = src.substring(src.indexOf('void _submitThrow({'));
     expect(submit.substring(0, 400), contains('_inputSeq++'));
-    final undo = src.substring(src.indexOf('  void _undo() {'));
-    expect(undo.substring(0, 1200), contains('_inputSeq++'));
+    final undo = src.substring(src.indexOf('  bool _undo() {'));
+    expect(undo.substring(0, 1600), contains('_inputSeq++'));
   });
 
   test('**OBS 用のライブ表示ページはボタンを持たない** (入力用は別ページ)', () {
@@ -159,5 +159,58 @@ void main() {
     // 定義 1 回 + _ensureLiveId からの呼び出し 1 回だけ。
     expect('_issueLiveId()'.allMatches(src).length, 2);
     expect(src, contains('_liveIdIssuing ??= _issueLiveId()'));
+  });
+
+  test('**子機の入力は入れる前に数える** (入れる処理の中で保存されるため)', () {
+    final src = File('lib/main.dart').readAsStringSync();
+    final start = src.indexOf('void _onRemoteCommands(');
+    final body = src.substring(
+      start,
+      src.indexOf('Future<void> _onRemoteButtonTap', start),
+    );
+    final count = body.indexOf('widget.match.countRemoteInput();');
+    expect(count, greaterThan(0));
+    expect(count, lessThan(body.indexOf('_submitScoreKey(cmd.value')));
+  });
+
+  test('試合記録に入力元の数を書く (通常とセルフの 2 か所)', () {
+    final src = File('lib/main.dart').readAsStringSync();
+    expect(
+      RegExp(
+        "'remoteInputs': widget.match.remoteInputs",
+      ).allMatches(src).length,
+      2,
+    );
+  });
+
+  test('**使ったのが途中経過に入っていなければ書き直す** (2 セット目で初めて使って中断した試合)', () {
+    final src = File('lib/main.dart').readAsStringSync();
+    final start = src.indexOf('void _syncInputUse(');
+    expect(start, greaterThan(0));
+    final body = src.substring(
+      start,
+      src.indexOf('void _saveInterimResult', start),
+    );
+    // 決着した試合は未完了で上書きしない。
+    expect(body, contains('if (widget.match.isMatchOver) return;'));
+    expect(body, contains('!_remoteUseSaved'));
+    // 書いた中身に使ったことが入っているかを覚える。
+    expect(
+      src,
+      contains("_remoteUseSaved = (data['remoteInputs'] as int? ?? 0) > 0;"),
+    );
+    final remote = src.substring(
+      src.indexOf('void _onRemoteCommands('),
+      src.indexOf('Future<void> _onRemoteButtonTap'),
+    );
+    expect('_syncInputUse();'.allMatches(remote).length, 2);
+    // 取り消しは、取り消せたときだけあとから数え、中断データを書き直す。
+    final undo = remote.indexOf('if (_undo()) {');
+    expect(undo, greaterThan(0));
+    expect(
+      remote.indexOf('widget.match.countRemoteInput();', undo),
+      greaterThan(undo),
+    );
+    expect(remote, contains('decision = RemoteDecision.nothingToUndo;'));
   });
 }

@@ -158,9 +158,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.6+190';
+const String _kAppVersion = '2.0.7+191';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.6';
+const String _kDisplayVersion = 'v2.0.7';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -5038,12 +5038,28 @@ class _GameScreenState extends State<GameScreen>
       if (cmd != null) {
         // **状態はその都度読み直す。** 1 件入れるとターンが進むので、
         // 同時に届いた 2 件目は「古い」として捨てられる。
-        final decision = decideRemoteCommand(cmd, _remoteHostState());
+        var decision = decideRemoteCommand(cmd, _remoteHostState());
         switch (decision) {
           case RemoteDecision.applyScore:
+            // **入れる前に数える。** 入れる処理の中で途中経過が保存され、
+            // 決着ならアップロードも始まる (codex 指摘 2026-12-14)。
+            widget.match.countRemoteInput();
             _submitScoreKey(cmd.value, annotation: cmd.annotation);
+            _syncInputUse();
           case RemoteDecision.applyUndo:
-            _undo();
+            // 取り消せなかったら数えず、子機にも「入らなかった」と返す。
+            //
+            // **取り消せたときだけ、あとから数える。** 取り消しの中では
+            // 戦績を書かない (中断データだけ) ので、数えたあと中断データを
+            // 書き直す。先に数えて戻すと、取り消せなかったときの値が
+            // 中断データに残る (codex 指摘 2026-12-14)。
+            if (_undo()) {
+              widget.match.countRemoteInput();
+              _persistMatchSnapshot();
+              _syncInputUse();
+            } else {
+              decision = RemoteDecision.nothingToUndo;
+            }
           case RemoteDecision.stale:
           case RemoteDecision.busy:
           case RemoteDecision.nothingToUndo:
@@ -5629,22 +5645,26 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  void _undo() {
-    if (isSetFinished) return;
+  /// 1 投取り消す。**実際に投擲を取り消したときだけ true** (2 桁入力の
+  /// 待ちを捨てた・投げ順の変更を開いた・何も消せなかったときは false)。
+  /// 子機への返事と入力元の数に使う (codex 指摘 2026-12-14)。
+  bool _undo() {
+    if (isSetFinished) return false;
     // 2 桁入力を待っている最中の Undo は「いま押した 1 を取り消したい」という
     // 意味に取る。ここで本物の Undo を走らせると、**ひとつ前の投擲**が消えた
     // 上に、後から 1 が入ってしまう。物理 Backspace と画面のボタンで挙動を
     // 揃えるため、判定はここに置く。
     if (_pendingOneTimer != null) {
       _cancelPendingOne();
-      return;
+      return false;
     }
     if (currentTurnInSet == 1 && currentPlayerIndex == 0) {
       // 一投目の前 → 投げ順変更ダイアログを表示
       _showOrderChangeForCurrentSet();
-      return;
+      return false;
     }
     _inputSeq++;
+    var undone = false;
     setState(() {
       // **直前に投げた人を探す。** 失格して投げていない人は飛ばし、
       // 先頭より前に戻ったら前のターンへ (lib/logic/turn_order.dart)。
@@ -5683,6 +5703,7 @@ class _GameScreenState extends State<GameScreen>
         selectedSkitels.clear();
         return;
       }
+      undone = true;
       if (target.crossesTurn) {
         currentTurnInSet--;
         // ターンの境界を戻る際、保存済みのターン記録を復元する
@@ -5731,6 +5752,7 @@ class _GameScreenState extends State<GameScreen>
     _resetElapsedTimer();
     _syncLiveMatch();
     _persistMatchSnapshot();
+    return undone;
   }
 
   void _showSelf5TurnSuccessDialog() {
@@ -5901,6 +5923,10 @@ class _GameScreenState extends State<GameScreen>
         'matchType': widget.match.type.toString(),
         'consecutiveSuccesses': match.consecutiveSuccesses,
         'appVersion': _kAppVersion,
+        // 入力元の数 (利用状況の統計で使う。ユーザ要望 2026-12-14)。
+        // 数えていない試合 (古い版で始めて再開) では書かない。
+        if (widget.match.remoteInputs != null)
+          'remoteInputs': widget.match.remoteInputs,
         'platform': _getPlatform(),
         if (match.turnLimitPerSet != null)
           'turnLimitPerSet': match.turnLimitPerSet,
@@ -5940,6 +5966,26 @@ class _GameScreenState extends State<GameScreen>
     } catch (e) {
       debugPrint("Self5Turn Upload Error: $e");
     }
+  }
+
+  /// 最後に戦績へ書いたとき、入力元を使ったことが入っていたか。
+  bool _remoteUseSaved = false;
+  bool _voiceUseSaved = false;
+
+  /// 入力元 (子機・声) を使ったのに、残してある途中経過にまだ入って
+  /// いなければ書き直す。
+  ///
+  /// 途中経過はセットが終わるたびにしか書かないので、2 セット目で初めて
+  /// 使って中断すると「使っていない」のまま残る (codex 指摘 2026-12-14)。
+  /// 「初めて使ったとき」ではなく「書いた中身に入っているか」で見る。
+  /// 決着の一投を取り消してやり直しても、次の入力で書き直せるように。
+  /// 決着した試合は決着の保存が書くので触らない (未完了で上書きしない)。
+  void _syncInputUse() {
+    if (widget.match.isMatchOver) return;
+    final remote = (widget.match.remoteInputs ?? 0) > 0 && !_remoteUseSaved;
+    const voice = false;
+    if (!remote && !voice) return;
+    _saveInterimResult();
   }
 
   /// 途中経過を戦績に残す。**セットが終わるたびに呼ぶ。**
@@ -6017,6 +6063,10 @@ class _GameScreenState extends State<GameScreen>
         // (ユーザ報告 2026-12-03)。`winner` は古いアプリのために残す。
         if (completed) 'isDraw': finalWinner == null,
         'appVersion': _kAppVersion,
+        // 入力元の数 (利用状況の統計で使う。ユーザ要望 2026-12-14)。
+        // 数えていない試合 (古い版で始めて再開) では書かない。
+        if (widget.match.remoteInputs != null)
+          'remoteInputs': widget.match.remoteInputs,
         'platform': _getPlatform(),
         if (match.turnLimitPerSet != null)
           'turnLimitPerSet': match.turnLimitPerSet,
@@ -6074,6 +6124,8 @@ class _GameScreenState extends State<GameScreen>
       _uploadedDocId = _matchDocId;
       await col.doc(_matchDocId).set(data);
       _hasUploadedMatch = true;
+      _remoteUseSaved = (data['remoteInputs'] as int? ?? 0) > 0;
+      _voiceUseSaved = (data['voiceInputs'] as int? ?? 0) > 0;
     } catch (e) {
       debugPrint("Upload Error: $e");
     }
