@@ -160,9 +160,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.9+193';
+const String _kAppVersion = '2.0.10+194';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.9';
+const String _kDisplayVersion = 'v2.0.10';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -9672,6 +9672,22 @@ class HelpPage extends StatelessWidget {
         t.get('annotation_tip_yose'),
         t.get('annotation_tip_tobashi'),
         t.get('annotation_tip_note'),
+        // 遡っての訂正 (2026-12-15)・子機からの入力 (2026-12-13)。
+        'スコア表の点数を長押しすると、このセットの前の投擲を訂正できます。'
+            '点数ボタンの操作 (2 回押しで◯、長押し＋フリックで印、0 の長押し＋上で '
+            '37 点ルール) は試合画面と同じです。直すと、それより後の合計・ミスの数も'
+            '自動で直ります',
+        'セットが終わってしまう訂正や、失格が付く・消える (タイミングが変わる) 訂正はできません。'
+            'そのときは「戻る」で戻して入れ直してください。37 点ルールに直せるのは、その投擲の前が '
+            '37 点以上のときだけです (100均の 2 セット目では使えません)。終わったセットは長押しでは'
+            '直せません (試合終了直後なら結果画面の「点数を修正する」から戻れます)',
+        '試合画面右上の 📱 (別のスマホから入力) を押すと QR と URL が出ます。'
+            '別のスマホで読んで、親機のダイアログを閉じると、そのスマホ (子機) から点数を入れられます。'
+            '「入力を受け付ける」をオフにすると止まります',
+        '子機でも、2 回押しで◯、長押し＋フリックで印を付けられます。'
+            '子機の「取り消し」で直前の投擲を取り消せます',
+        '入力用 URL を知っている人は誰でも点数を入れられます。見せる相手に気をつけてください。'
+            'OBS 用のライブ表示 URL とは別のものです',
       ],
     ),
     const _HelpSection(
@@ -9816,6 +9832,21 @@ class HelpPage extends StatelessWidget {
         'Press Enter to confirm when a dialog is open',
         'On iPhone/iPad the on-screen keyboard stays hidden while an external keyboard (including a numpad) is connected. On iPhone, turn on Settings > Accessibility > Touch > AssistiveTouch > Show Onscreen Keyboard, then assign AssistiveTouch to Back Tap (Touch > Back Tap > Double Tap). You can then bring the keyboard up by tapping the back of the phone twice. Back Tap is iPhone-only. On iPad, press and hold the keyboard icon at the right end of the shortcut bar that appears at the bottom of the screen',
         'After the final result dialog, tap "Edit Scores" to undo the last throw and fix mistakes',
+        'Long-press a score in the score table to fix an earlier throw in this set. '
+            'The score buttons work the same as on the game screen (tap twice for ◯, '
+            'long-press + flick for marks, long-press 0 + flick up for the 37-point rule). '
+            'Later totals and miss counts are recalculated automatically',
+        'A fix that would end the set, or add, remove or move a disqualification, is not allowed. '
+            'Use Undo and re-enter instead. The 37-point rule can only be applied if the player had '
+            '37 or more before that throw (not in set 2 of 100-kin). Finished sets cannot be fixed '
+            'by long-press (right after the match, use "Edit Scores" on the result screen)',
+        'Tap 📱 (Input from another phone) at the top right of the game screen to show a QR code and URL. '
+            'Open it on another phone and close the dialog on this phone to enter scores from that phone. '
+            'Turn off the "入力を受け付ける" switch to stop it',
+        'On that phone you can also tap twice for ◯ or long-press + flick for marks. '
+            'Its "取り消し" button undoes the last throw',
+        'Anyone with the input URL can enter scores, so share it carefully. '
+            'It is different from the live display URL for OBS',
       ],
     ),
   ];
