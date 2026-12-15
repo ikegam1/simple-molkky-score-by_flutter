@@ -161,9 +161,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.11+195';
+const String _kAppVersion = '2.0.12+196';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.11';
+const String _kDisplayVersion = 'v2.0.12';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -585,6 +585,14 @@ Widget _compactDialogsBuilder(BuildContext context, Widget? child) {
     child: child ?? const SizedBox.shrink(),
   );
 }
+
+/// ヘルプに Android 固有の説明 (Gboard・Android の設定) を出すか。
+///
+/// **iOS 版では出さない。** App Store 審査ガイドライン 2.3.10 は、アプリ内に
+/// 他のモバイルプラットフォームの名前を出さないよう求めている (利用者の判断
+/// 2026-12-15)。Web (ブラウザ) は審査の対象外なので出す。
+bool get _showAndroidHelp =>
+    kIsWeb || defaultTargetPlatform == TargetPlatform.android;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -9758,9 +9766,10 @@ class HelpPage extends StatelessWidget {
         '入力用 URL を知っている人は誰でも点数を入れられます。見せる相手に気をつけてください。'
             'OBS 用のライブ表示 URL とは別のものです',
         // 横向きで文字を入れるとき (2026-12-15)。
-        '横向きで文字を入れると、キーボードで画面の大半が隠れます。そのときダイアログは詰めて表示され、入力欄とボタンは残ります。'
-            'キーボードを小さくしたいときは、Android の Gboard ならキーボード上のメニューから「フローティング」や'
-            '「片手モード」を選んでください (キーボードの大きさはアプリからは変えられません)',
+        '横向きで文字を入れると、キーボードで画面の大半が隠れます。そのときダイアログは詰めて表示され、入力欄とボタンは残ります',
+        if (_showAndroidHelp)
+          'キーボードを小さくしたいときは、Android の Gboard ならキーボード上のメニューから「フローティング」や'
+              '「片手モード」を選んでください (キーボードの大きさはアプリからは変えられません)',
       ],
     ),
     const _HelpSection(
@@ -9784,7 +9793,7 @@ class HelpPage extends StatelessWidget {
         '試合が終わると自動的に消えます',
       ],
     ),
-    const _HelpSection(
+    _HelpSection(
       title: '小ネタ',
       items: [
         'Bluetoothテンキーをスマートフォンに接続すると、キーでスコアを入力できます（PCブラウザでも対応）',
@@ -9792,7 +9801,9 @@ class HelpPage extends StatelessWidget {
         '* キー → 10点、− キー → 11点、+ キー → 12点',
         'バックスペースキー → 「戻る」と同じ',
         'ダイアログが出ているときはエンターキーで次へ進めます',
-        'iPhone・iPad はテンキーなどの外付けキーボードを繋いでいる間、画面のキーボードが出ません（iOS の仕様）。iPhone なら、「設定」→「アクセシビリティ」→「タッチ」→「AssistiveTouch」で「オンスクリーンキーボード表示」をオンにし、さらに「タッチ」→「背面タップ」→「ダブルタップ」に「AssistiveTouch」を割り当てておくと、背面を 2 回叩くだけでキーボードを呼び出せます。背面タップは iPhone 専用です。iPad では画面下端に出るショートカットバーの右端にあるキーボードのアイコンを長押しすると呼び出せます。Android でも画面のキーボードが出ない場合は「設定」→「システム」→「言語と入力」→「物理キーボード」を確認してください',
+        'iPhone・iPad はテンキーなどの外付けキーボードを繋いでいる間、画面のキーボードが出ません（iOS の仕様）。iPhone なら、「設定」→「アクセシビリティ」→「タッチ」→「AssistiveTouch」で「オンスクリーンキーボード表示」をオンにし、さらに「タッチ」→「背面タップ」→「ダブルタップ」に「AssistiveTouch」を割り当てておくと、背面を 2 回叩くだけでキーボードを呼び出せます。背面タップは iPhone 専用です。iPad では画面下端に出るショートカットバーの右端にあるキーボードのアイコンを長押しすると呼び出せます',
+        if (_showAndroidHelp)
+          'Android で画面のキーボードが出ない場合は「設定」→「システム」→「言語と入力」→「物理キーボード」を確認してください',
         '試合終了直後の結果ダイアログで「点数を修正する」を押すと、直前の投擲に戻って修正できます',
       ],
     ),
@@ -9895,7 +9906,7 @@ class HelpPage extends StatelessWidget {
         'It is cleared automatically once the match ends',
       ],
     ),
-    const _HelpSection(
+    _HelpSection(
       title: 'Tips',
       items: [
         'Connect a Bluetooth numpad to enter scores with physical keys (also works in PC browsers)',
@@ -9921,8 +9932,10 @@ class HelpPage extends StatelessWidget {
         'Anyone with the input URL can enter scores, so share it carefully. '
             'It is different from the live display URL for OBS',
         'When you type in landscape, the keyboard covers most of the screen. Dialogs are then shown compactly so '
-            'the text field and buttons stay visible. To make the keyboard smaller on Android, choose "Floating" or '
-            '"One-handed mode" from the Gboard menu above the keys (the app cannot change the keyboard size)',
+            'the text field and buttons stay visible',
+        if (_showAndroidHelp)
+          'To make the keyboard smaller on Android, choose "Floating" or "One-handed mode" from the Gboard menu '
+              'above the keys (the app cannot change the keyboard size)',
       ],
     ),
   ];
