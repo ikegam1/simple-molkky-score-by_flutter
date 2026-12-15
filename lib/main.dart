@@ -9831,7 +9831,7 @@ class HelpPage extends StatelessWidget {
         'Backspace → same as Undo',
         'Press Enter to confirm when a dialog is open',
         'On iPhone/iPad the on-screen keyboard stays hidden while an external keyboard (including a numpad) is connected. On iPhone, turn on Settings > Accessibility > Touch > AssistiveTouch > Show Onscreen Keyboard, then assign AssistiveTouch to Back Tap (Touch > Back Tap > Double Tap). You can then bring the keyboard up by tapping the back of the phone twice. Back Tap is iPhone-only. On iPad, press and hold the keyboard icon at the right end of the shortcut bar that appears at the bottom of the screen',
-        'After the final result dialog, tap "Edit Scores" to undo the last throw and fix mistakes',
+        'After the final result dialog, tap "点数を修正する" to undo the last throw and fix mistakes',
         'Long-press a score in the score table to fix an earlier throw in this set. '
             'The score buttons work the same as on the game screen (tap twice for ◯, '
             'long-press + flick for marks, long-press 0 + flick up for the 37-point rule). '
@@ -9839,7 +9839,7 @@ class HelpPage extends StatelessWidget {
         'A fix that would end the set, or add, remove or move a disqualification, is not allowed. '
             'Use Undo and re-enter instead. The 37-point rule can only be applied if the player had '
             '37 or more before that throw (not in set 2 of 100-kin). Finished sets cannot be fixed '
-            'by long-press (right after the match, use "Edit Scores" on the result screen)',
+            'by long-press (right after the match, use "点数を修正する" on the result screen)',
         'Tap 📱 (Input from another phone) at the top right of the game screen to show a QR code and URL. '
             'Open it on another phone and close the dialog on this phone to enter scores from that phone. '
             'Turn off the "入力を受け付ける" switch to stop it',
