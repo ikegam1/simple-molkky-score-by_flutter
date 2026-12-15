@@ -33,6 +33,7 @@ import 'logic/team_setup.dart';
 import 'logic/pin_button_layout.dart';
 import 'logic/throw_edit.dart';
 import 'logic/running_total.dart';
+import 'widgets/adaptive_dialog.dart';
 import 'widgets/match_result_card.dart';
 import 'ui/app_colors.dart';
 import 'ui/app_theme.dart';
@@ -160,9 +161,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.10+194';
+const String _kAppVersion = '2.0.11+195';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.10';
+const String _kDisplayVersion = 'v2.0.11';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -573,6 +574,18 @@ class L10nDelegate extends LocalizationsDelegate<L10n> {
   bool shouldReload(L10nDelegate old) => false;
 }
 
+/// 背の低い画面 (横向き・キーボード表示中) では、ダイアログの余白と
+/// 見出しを詰める (利用者の報告 2026-12-15: 横向きで入力欄が潰れて消えた)。
+///
+/// **常に Theme で包む。** 包む・包まないを切り替えると、下の Navigator が
+/// 作り直されて画面が消える。
+Widget _compactDialogsBuilder(BuildContext context, Widget? child) {
+  return Theme(
+    data: compactDialogTheme(Theme.of(context), MediaQuery.of(context)),
+    child: child ?? const SizedBox.shrink(),
+  );
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
@@ -692,6 +705,7 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
           GlobalCupertinoLocalizations.delegate,
         ],
         supportedLocales: const [Locale('ja'), Locale('en')],
+        builder: _compactDialogsBuilder,
         home: RemotePadPage(
           token: _remoteTokenFromUrl!,
           version: _kDisplayVersion,
@@ -715,6 +729,7 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
           GlobalCupertinoLocalizations.delegate,
         ],
         supportedLocales: const [Locale('ja'), Locale('en')],
+        builder: _compactDialogsBuilder,
         home: LiveDisplayPage(liveId: _liveIdFromUrl!),
       );
     }
@@ -732,6 +747,7 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
         GlobalCupertinoLocalizations.delegate,
       ],
       supportedLocales: const [Locale('ja'), Locale('en')],
+      builder: _compactDialogsBuilder,
       localeResolutionCallback: (locale, supportedLocales) {
         if (_locale != null) return _locale;
         if (locale != null && locale.languageCode.startsWith('en'))
@@ -1669,7 +1685,7 @@ class _SetupScreenState extends State<SetupScreen> {
               // 取るので、ここには来ない。
               return GestureDetector(
                 onTap: _dismissSuggestions,
-                child: AlertDialog(
+                child: AdaptiveAlertDialog(
                   title: Text(t.get('player_entry_title')),
                   content: SizedBox(
                     width: 340,
@@ -5138,6 +5154,64 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
+  /// 子機入力ダイアログの中身。背が低い (横向き) ときは、QR を左・説明と
+  /// スイッチを右に並べる。縦に積むと QR が画面の外に出て読めない
+  /// (利用者の報告 2026-12-15)。QR は読める大きさまで縮める。
+  Widget _remoteDialogContent(
+    BuildContext ctx, {
+    required Widget intro,
+    required Widget qr,
+    required List<Widget> rest,
+  }) {
+    final mq = MediaQuery.of(ctx);
+    // 幅も狭い (小さい窓) なら横に並べても右側が入らないので、縦に積む。
+    if (!isShortScreen(mq) || mq.size.width < 560) {
+      return SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            intro,
+            const SizedBox(height: AppSpace.md),
+            qr,
+            const SizedBox(height: AppSpace.md),
+            ...rest,
+          ],
+        ),
+      );
+    }
+    // 見出しとボタンのぶん (約 110) を除いた高さに QR を収める。
+    final side = (dialogUsableHeight(mq) - 150).clamp(110.0, 216.0);
+    return SizedBox(
+      width: (mq.size.width - 96).clamp(280.0, 640.0),
+      height: side,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: side,
+            height: side,
+            child: FittedBox(fit: BoxFit.contain, child: qr),
+          ),
+          const SizedBox(width: AppSpace.md),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  intro,
+                  const SizedBox(height: AppSpace.sm),
+                  ...rest,
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showRemoteDialog() {
     final token = _remoteToken;
     if (token == null) return;
@@ -5149,86 +5223,81 @@ class _GameScreenState extends State<GameScreen>
             builder:
                 (ctx, setLocal) => AlertDialog(
                   title: const Text('別のスマホから入力'),
-                  content: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        const Text(
-                          'この QR を別のスマホで読むと、そのスマホから点数を'
-                          '入れられます。',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                        const SizedBox(height: AppSpace.md),
-                        Center(
-                          // QR は明暗に関係なく白地に黒 (読み取りやすさのため)。
-                          child: Container(
-                            color: FixedColors.qrBackground,
-                            padding: const EdgeInsets.all(AppSpace.sm),
-                            child: QrImageView(
-                              data: url,
-                              size: 200,
-                              backgroundColor: FixedColors.qrBackground,
-                              eyeStyle: const QrEyeStyle(
-                                eyeShape: QrEyeShape.square,
-                                color: FixedColors.qrForeground,
-                              ),
-                              dataModuleStyle: const QrDataModuleStyle(
-                                dataModuleShape: QrDataModuleShape.square,
-                                color: FixedColors.qrForeground,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: AppSpace.md),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpace.sm,
-                            vertical: AppSpace.xs + 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: context.colors.surfaceSunken,
-                            borderRadius: AppRadius.chipAll,
-                            border: Border.all(color: context.colors.border),
-                          ),
-                          child: SelectableText(
-                            url,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontFamily: 'Courier',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: AppSpace.sm),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('入力を受け付ける'),
-                          value: _remoteEnabled,
-                          onChanged: (v) {
-                            setState(() => _remoteEnabled = v);
-                            setLocal(() {});
-                            unawaited(
-                              _remoteService
-                                  .setEnabled(token, v)
-                                  .catchError((_) {}),
-                            );
-                          },
-                        ),
-                        Text(
-                          '※ この URL を知っている人は誰でも点数を入れられます。'
-                          '見せる相手に気をつけてください。\n'
-                          '※ OBS 用の「ライブ表示 URL」とは別の URL です。'
-                          'OBS には入力用ではなくライブ表示の URL を使ってください。\n'
-                          '※ この試合の画面を閉じると受け付けを止めます。'
-                          '閉じてから3分以内に次の試合を始めると、同じ URL を'
-                          'そのまま使えます。',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: context.colors.inkMuted,
-                          ),
-                        ),
-                      ],
+                  content: _remoteDialogContent(
+                    ctx,
+                    intro: const Text(
+                      'この QR を別のスマホで読むと、そのスマホから点数を'
+                      '入れられます。',
+                      style: TextStyle(fontSize: 13),
                     ),
+                    qr: Center(
+                      // QR は明暗に関係なく白地に黒 (読み取りやすさのため)。
+                      child: Container(
+                        color: FixedColors.qrBackground,
+                        padding: const EdgeInsets.all(AppSpace.sm),
+                        child: QrImageView(
+                          data: url,
+                          size: 200,
+                          backgroundColor: FixedColors.qrBackground,
+                          eyeStyle: const QrEyeStyle(
+                            eyeShape: QrEyeShape.square,
+                            color: FixedColors.qrForeground,
+                          ),
+                          dataModuleStyle: const QrDataModuleStyle(
+                            dataModuleShape: QrDataModuleShape.square,
+                            color: FixedColors.qrForeground,
+                          ),
+                        ),
+                      ),
+                    ),
+                    rest: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.sm,
+                          vertical: AppSpace.xs + 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: context.colors.surfaceSunken,
+                          borderRadius: AppRadius.chipAll,
+                          border: Border.all(color: context.colors.border),
+                        ),
+                        child: SelectableText(
+                          url,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontFamily: 'Courier',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpace.sm),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('入力を受け付ける'),
+                        value: _remoteEnabled,
+                        onChanged: (v) {
+                          setState(() => _remoteEnabled = v);
+                          setLocal(() {});
+                          unawaited(
+                            _remoteService
+                                .setEnabled(token, v)
+                                .catchError((_) {}),
+                          );
+                        },
+                      ),
+                      Text(
+                        '※ この URL を知っている人は誰でも点数を入れられます。'
+                        '見せる相手に気をつけてください。\n'
+                        '※ OBS 用の「ライブ表示 URL」とは別の URL です。'
+                        'OBS には入力用ではなくライブ表示の URL を使ってください。\n'
+                        '※ この試合の画面を閉じると受け付けを止めます。'
+                        '閉じてから3分以内に次の試合を始めると、同じ URL を'
+                        'そのまま使えます。',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: context.colors.inkMuted,
+                        ),
+                      ),
+                    ],
                   ),
                   actions: <Widget>[
                     TextButton.icon(
@@ -9688,6 +9757,10 @@ class HelpPage extends StatelessWidget {
             '子機の「取り消し」で直前の投擲を取り消せます',
         '入力用 URL を知っている人は誰でも点数を入れられます。見せる相手に気をつけてください。'
             'OBS 用のライブ表示 URL とは別のものです',
+        // 横向きで文字を入れるとき (2026-12-15)。
+        '横向きで文字を入れると、キーボードで画面の大半が隠れます。そのときダイアログは詰めて表示され、入力欄とボタンは残ります。'
+            'キーボードを小さくしたいときは、Android の Gboard ならキーボード上のメニューから「フローティング」や'
+            '「片手モード」を選んでください (キーボードの大きさはアプリからは変えられません)',
       ],
     ),
     const _HelpSection(
@@ -9847,6 +9920,9 @@ class HelpPage extends StatelessWidget {
             'Its "取り消し" button undoes the last throw',
         'Anyone with the input URL can enter scores, so share it carefully. '
             'It is different from the live display URL for OBS',
+        'When you type in landscape, the keyboard covers most of the screen. Dialogs are then shown compactly so '
+            'the text field and buttons stay visible. To make the keyboard smaller on Android, choose "Floating" or '
+            '"One-handed mode" from the Gboard menu above the keys (the app cannot change the keyboard size)',
       ],
     ),
   ];
@@ -10896,7 +10972,7 @@ class _TeamNameDialogState extends State<_TeamNameDialog> {
   @override
   Widget build(BuildContext context) {
     final t = L10n.of(context);
-    return AlertDialog(
+    return AdaptiveAlertDialog(
       title: Text(t.get('team_name_title')),
       content: SizedBox(
         width: 340,
@@ -11090,7 +11166,7 @@ class _RegularPlayersDialogState extends State<_RegularPlayersDialog> {
   Widget build(BuildContext context) {
     final t = L10n.of(context);
     final suggestions = _suggestions();
-    return AlertDialog(
+    return AdaptiveAlertDialog(
       title: Text(t.get('regular_players')),
       content: SizedBox(
         width: 340,
@@ -11252,7 +11328,7 @@ class _SingleNameDialogState extends State<_SingleNameDialog> {
   @override
   Widget build(BuildContext context) {
     final t = L10n.of(context);
-    return AlertDialog(
+    return AdaptiveAlertDialog(
       title: Text(widget.title),
       content: TextField(
         controller: _controller,
