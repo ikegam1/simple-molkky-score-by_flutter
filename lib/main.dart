@@ -131,6 +131,10 @@ class ResumeSnapshot {
 
 Future<ResumeSnapshot?> loadResumableMatch() async {
   try {
+    // **書きかけの保存・削除を待ってから読む。** トップへ戻る操作は
+    // 削除 (終わった試合) や保存 (最後の 1 投) と同時に起きるので、
+    // 待たないと古い状態を読んで、消したはずの試合が再開候補に出る。
+    await _snapshotChain;
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(kMatchSnapshotPrefsKey);
     if (raw == null || raw.isEmpty) return null;
@@ -161,9 +165,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.14+198';
+const String _kAppVersion = '2.0.15+199';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.14';
+const String _kDisplayVersion = 'v2.0.15';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -762,6 +766,7 @@ class _EasyMolkkyAppState extends State<EasyMolkkyApp> {
           return const Locale('en');
         return const Locale('ja');
       },
+      navigatorObservers: <NavigatorObserver>[appRouteObserver],
       home: const SetupScreen(),
     );
   }
@@ -791,13 +796,23 @@ const String _kAppleServicesId = 'com.ikegam1.simple-molkky-score.web';
 const String _kAppleWebRedirectUri =
     'https://simple-molkky-score.firebaseapp.com/__/auth/handler';
 
+/// トップ画面に戻ってきたことを知るための見張り。
+///
+/// 中断された試合の再開導線は、トップに戻るたびに読み直す必要がある。
+/// 試合画面を開いた側の `.then` だけで読み直すと、試合画面が
+/// `pushReplacement` で入れ替わる経路 (セルフモードの「次のチャレンジ」)
+/// で**入れ替わった瞬間**に読み直してしまい、実際にトップへ戻ったときの
+/// 状態とずれる。トップ画面自身が「上の画面が閉じた」を受け取る。
+final RouteObserver<ModalRoute<void>> appRouteObserver =
+    RouteObserver<ModalRoute<void>>();
+
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
   @override
   State<SetupScreen> createState() => _SetupScreenState();
 }
 
-class _SetupScreenState extends State<SetupScreen> {
+class _SetupScreenState extends State<SetupScreen> with RouteAware {
   final List<Player> _registeredPlayers = [];
   final TextEditingController _nameController = TextEditingController();
   final FocusNode _nameFocusNode = FocusNode();
@@ -866,7 +881,29 @@ class _SetupScreenState extends State<SetupScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) appRouteObserver.subscribe(this, route);
+  }
+
+  /// 上に重なっていた画面 (試合画面など) が閉じて、トップが見えた。
+  ///
+  /// **試合の途中でトップに戻ったら「中断された試合を再開する」を出す**
+  /// (live と同じ動き。以前は起動時と再開から戻ったときしか読み直して
+  /// おらず、ふつうに始めた試合では出なかった。ユーザ報告 2026-12-19)。
+  @override
+  void didPopNext() {
+    // **読み直すまでは前のカードを隠す。** 保存・削除を待っている間に
+    // 前の試合の「再開」「破棄」を押せると、新しい試合の中断データを
+    // 消したり、古い試合を再開したりできてしまう (codex 指摘 2026-12-19)。
+    if (_resumable != null) setState(() => _resumable = null);
+    _loadResumable();
+  }
+
+  @override
   void dispose() {
+    appRouteObserver.unsubscribe(this);
     _cancelIdleTimer();
     _nameController.removeListener(_onNameControllerChanged);
     _nameFocusNode.removeListener(_onFocusChanged);
@@ -875,10 +912,14 @@ class _SetupScreenState extends State<SetupScreen> {
     super.dispose();
   }
 
+  /// 何回目の読み込みか。古い読み込みが後から終わっても上書きしない。
+  int _resumableLoadGen = 0;
+
   /// トップ画面に「中断された試合を再開する」導線を出すために読み込む。
   Future<void> _loadResumable() async {
+    final gen = ++_resumableLoadGen;
     final snap = await loadResumableMatch();
-    if (!mounted) return;
+    if (!mounted || gen != _resumableLoadGen) return;
     setState(() => _resumable = snap);
   }
 
@@ -900,10 +941,8 @@ class _SetupScreenState extends State<SetupScreen> {
               resumeProgress: snap.progress,
             ),
       ),
-    ).then((_) {
-      // 試合画面から戻ったら読み直す。試合が終わっていれば消えている。
-      _loadResumable();
-    });
+    );
+    // 戻ってきたときの読み直しは [didPopNext] で行う。
   }
 
   /// スナップショットを明示的に破棄する (ユーザが「破棄」を選んだ時)。
@@ -6027,6 +6066,11 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _showSelf5TurnFailureDialog() {
+    // **チャレンジが終わった時点で中断データを消す。** 「トップへ」を
+    // 押したときだけ消していると、戻るキーでダイアログを閉じてから
+    // トップへ戻った場合に、終わったチャレンジが再開候補に出る
+    // (codex 指摘 2026-12-19)。「次のチャレンジ」の保存はこの後ろに並ぶ。
+    unawaited(clearMatchSnapshot());
     final t = L10n.of(context);
     final n = widget.match.consecutiveSuccesses;
     final playerName =
@@ -7352,6 +7396,11 @@ class _GameScreenState extends State<GameScreen>
               ),
         );
         if (confirmed == true && context.mounted) {
+          // **時計を止めて、いまの残り時間で保存してから戻る。** 戻る
+          // あいだもタイマーは動くので、トップが読み直した後に保存が
+          // 走ると、再開したとき残り時間が巻き戻る (codex 指摘 2026-12-19)。
+          _matchTimer?.cancel();
+          _persistMatchSnapshot();
           Navigator.popUntil(context, (r) => r.isFirst);
         }
       },
