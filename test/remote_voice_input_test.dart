@@ -232,6 +232,30 @@ void main() {
       );
     });
 
+    test('**親機の取り消しのあとの復唱では、もう一投消さない**', () {
+      settle();
+      final a = match(
+        current: 1,
+        seq: 5,
+        recent: <List<int>>[
+          <int>[3],
+          <int>[],
+        ],
+      );
+      final undone = match(
+        current: 0,
+        seq: 6,
+        recent: <List<int>>[<int>[], <int>[]],
+      );
+      input.observeMatch(a, undone);
+      input.observeState('k2');
+      clock = clock.add(const Duration(seconds: 1));
+      expect(
+        input.handle(status(<(int, String, int)>[(1, 'ポイント 取り消し', 300)])),
+        isNull,
+      );
+    });
+
     test('代が変わったら、その返事は捨てて 0 から取り直す', () {
       settle();
       input.handle(status(<(int, String, int)>[(1, 'ポイント 五', 500)]));

@@ -208,6 +208,8 @@ class _RemotePadPageState extends State<RemotePadPage> {
         if (_session != null && info.session != _session) _dropPending();
         _session = info.session;
         if (info.liveId != _liveId) _followMatch(info.liveId);
+        // 回が変わったら、その場で境目を残す (上の印は古い回で取っている)。
+        _voiceMark();
       },
       onError: (_) {
         if (!mounted) return;

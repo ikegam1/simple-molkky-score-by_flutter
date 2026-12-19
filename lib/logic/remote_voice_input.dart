@@ -66,7 +66,23 @@ class RemoteVoiceInput {
   /// ロックする (親機・別の子機で入った分も含めて)。
   void observeMatch(LiveMatch? prev, LiveMatch? next) {
     final v = committedScoreBetween(prev, next);
-    if (v != null) noteCommitted(v);
+    if (v != null) {
+      noteCommitted(v);
+    } else if (_isOneStepUndo(prev, next)) {
+      // **親機や別の子機の取り消しにも、取り消しのロックを掛ける。**
+      // 親機で取り消したあと周りが「ポイント 取り消し」と復唱すると、
+      // 子機は新しい状態を添えて送れてしまい、もう一投消える
+      // (codex 指摘 2026-12-19)。
+      noteUndoAttempt();
+    }
+  }
+
+  /// 通し番号が 1 進んだのに投擲が足されていない = 取り消し。
+  /// (親機の通し番号は投擲と取り消しのたびに増える。)
+  static bool _isOneStepUndo(LiveMatch? prev, LiveMatch? next) {
+    if (prev == null || next == null) return false;
+    if (prev.liveId != next.liveId) return false;
+    return next.inputSeq == prev.inputSeq + 1;
   }
 
   /// 点数が入った。**その値だけ** [kVoiceLockout] のあいだ受けない。
