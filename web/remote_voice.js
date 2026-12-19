@@ -425,6 +425,12 @@
           t.addEventListener("ended", function () {
             interrupted(gen, "マイクが止まりました");
           });
+          // **ミュートされても無音のブロックは届き続ける** (iOS で写真の
+          // 選択や通話から戻ったとき)。届き具合では気付けないので、
+          // ミュートも止まったとみなす (codex 指摘 2026-12-19)。
+          t.addEventListener("mute", function () {
+            interrupted(gen, "マイクが止まりました");
+          });
         });
         p.ctx.addEventListener("statechange", function () {
           var st = p.ctx.state;
