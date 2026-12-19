@@ -7,6 +7,58 @@ import 'package:simple_molkky_score/models/live_match.dart';
 import 'package:simple_molkky_score/pages/remote_pad_page.dart';
 import 'package:simple_molkky_score/services/remote_input_service.dart';
 import 'package:simple_molkky_score/ui/app_theme.dart';
+import 'package:simple_molkky_score/utils/remote_voice_api.dart';
+
+/// 音声入力の代わり。聞き取りを手で積む。
+class FakeVoice implements RemoteVoiceApi {
+  int starts = 0;
+  int stops = 0;
+  String state = 'listening';
+  int session = 1;
+
+  /// JS の時計 (performance.now の代わり)。
+  double nowMs = 100000;
+  final List<Map<String, dynamic>> records = <Map<String, dynamic>>[];
+  int _seq = 0;
+
+  /// [agoMs] ミリ秒前に聞こえた [text] を積む。
+  void hear(String text, {double agoMs = 300, double db = -10}) {
+    _seq++;
+    records.add(<String, dynamic>{
+      'seq': _seq,
+      'text': text,
+      'atMs': nowMs - agoMs,
+      'db': db,
+    });
+  }
+
+  @override
+  bool get supported => true;
+
+  @override
+  void prepare() {}
+
+  @override
+  Future<Map<String, dynamic>> start({
+    required String modelUrl,
+    required List<String> grammar,
+  }) async {
+    starts++;
+    return <String, dynamic>{'ok': true};
+  }
+
+  @override
+  void stop() => stops++;
+
+  @override
+  Map<String, dynamic> status({int sinceSeq = 0}) => <String, dynamic>{
+    'status': state,
+    'running': state == 'listening',
+    'session': session,
+    'nowMs': nowMs,
+    'records': records.where((r) => (r['seq'] as int) > sinceSeq).toList(),
+  };
+}
 
 /// 別のスマホ (子機) の入力ページ。Firestore の代わりに流れを差し込む。
 void main() {
@@ -66,6 +118,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(390, 844),
     String? version,
+    RemoteVoiceApi? voice,
+    DateTime Function()? now,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -80,6 +134,8 @@ void main() {
         home: RemotePadPage(
           token: 'TOKENtoken234567890ABCDE',
           version: version,
+          voice: voice,
+          now: now,
           signIn: () async {},
           watchToken: (_) => tokenCtl.stream,
           watchMatch: (id) {
@@ -511,5 +567,162 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('remote-miss')));
     await tester.pump();
     expect(sent.single.expectedSession, 'S2');
+  });
+
+  group('音声入力', () {
+    late FakeVoice voice;
+    late DateTime clock;
+
+    Future<void> setup(WidgetTester tester) async {
+      voice = FakeVoice();
+      clock = DateTime(2026, 12, 19, 12);
+      await pump(tester, voice: voice, now: () => clock);
+      await feed(tester);
+    }
+
+    /// 時計を進めて、聞き取りを取りに行かせる。
+    Future<void> tick(WidgetTester tester, {int ms = 600}) async {
+      clock = clock.add(Duration(milliseconds: ms));
+      voice.nowMs += ms;
+      await tester.pump(Duration(milliseconds: ms));
+    }
+
+    Future<void> turnOn(WidgetTester tester) async {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('remote-voice-toggle')),
+      );
+      await tester.pump();
+      // 初回の返事で代を覚える (この返事は捨てる)。
+      await tick(tester);
+      await tick(tester, ms: 1000);
+    }
+
+    testWidgets('**既定はオフ** (開くだけではマイクを使わない)', (tester) async {
+      await setup(tester);
+      final box = tester.widget<Checkbox>(
+        find.byKey(const ValueKey<String>('remote-voice-toggle')),
+      );
+      expect(box.value, isFalse);
+      expect(voice.starts, 0);
+    });
+
+    testWidgets('オンで聞き取りを始め、「ポイント 五」で 5 点を送る', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      expect(voice.starts, 1);
+      expect(find.text('「ポイント 5」のように言うと入ります'), findsOneWidget);
+      voice.hear('ポイント 五');
+      await tick(tester);
+      expect(sent, hasLength(1));
+      expect(sent.single.type, RemoteCommandType.score);
+      expect(sent.single.value, 5);
+      // **採ると決めた瞬間の状態で照合を作る**
+      expect(sent.single.expectedSeq, 12);
+      expect(sent.single.expectedPlayerIndex, 1);
+      expect(sent.single.expectedSession, 'S1');
+      expect(find.text('🎤 「5点」を送っています…'), findsOneWidget);
+    });
+
+    testWidgets('入ったら 🎤 付きで知らせる', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      voice.hear('ポイント ミス');
+      await tick(tester);
+      expect(sent.single.value, 0);
+      tokenCtl.add(
+        const RemoteTokenInfo(
+          liveId: 'live1234',
+          enabled: true,
+          session: 'S1',
+          lastCommandId: 'cmd1',
+          lastCommandApplied: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('🎤 「ミス」が入りました'), findsOneWidget);
+    });
+
+    testWidgets('**投擲が進む前に聞こえた音は送らない**', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      // 親機で投擲が進んだ
+      matchCtl.add(match(current: 2));
+      await tester.pump();
+      await tick(tester, ms: 1000);
+      // 1.5 秒前 = 進む前に聞こえた音
+      voice.hear('ポイント 五', agoMs: 1500);
+      await tick(tester);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('受け付けが止められている間は送らない', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      tokenCtl.add(
+        const RemoteTokenInfo(
+          liveId: 'live1234',
+          enabled: false,
+          session: 'S1',
+        ),
+      );
+      await tester.pump();
+      voice.hear('ポイント 五');
+      await tick(tester);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('オフにしたら止める', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('remote-voice-toggle')),
+      );
+      await tester.pump();
+      expect(voice.stops, 1);
+      voice.hear('ポイント 五');
+      await tick(tester);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('**URL が使えなくなったらマイクも止める**', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      tokenCtl.add(null);
+      await tester.pump();
+      expect(voice.stops, 1);
+    });
+
+    testWidgets('**受け付けが止まって戻っても、止まっていた間の声は送らない**', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      // 同じフレームの中で止まって戻る
+      tokenCtl.add(
+        const RemoteTokenInfo(
+          liveId: 'live1234',
+          enabled: false,
+          session: 'S1',
+        ),
+      );
+      tokenCtl.add(
+        const RemoteTokenInfo(liveId: 'live1234', enabled: true, session: 'S1'),
+      );
+      await tester.pump();
+      await tick(tester, ms: 1000);
+      // 止まっていた頃 (1.2 秒前) の声
+      voice.hear('ポイント 五', agoMs: 1200);
+      await tick(tester);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('マイクが止まったら「タップで再開」を出し、タップで張り直す', (tester) async {
+      await setup(tester);
+      await turnOn(tester);
+      voice.state = 'interrupted';
+      await tick(tester);
+      expect(find.text('マイクが止まりました。ここをタップで再開'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey<String>('remote-voice-hint')));
+      await tester.pump();
+      expect(voice.starts, 2);
+    });
   });
 }

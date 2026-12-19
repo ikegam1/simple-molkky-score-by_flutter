@@ -4,6 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../logic/remote_input.dart';
+import '../logic/remote_voice_input.dart';
+import '../logic/voice_score.dart';
 import '../models/live_match.dart';
 import '../services/live_match_service.dart';
 import '../services/remote_input_service.dart';
@@ -11,6 +13,8 @@ import '../ui/app_colors.dart';
 import '../ui/app_theme.dart';
 import '../ui/app_tokens.dart';
 import '../utils/remote_pad_device.dart';
+import '../utils/remote_voice.dart';
+import '../utils/remote_voice_api.dart';
 
 /// 別のスマホ (子機) から点数を入れるページ (`/#/remote/<token>`)。
 ///
@@ -30,6 +34,7 @@ class RemotePadPage extends StatefulWidget {
     this.signIn,
     this.now,
     this.version,
+    this.voice,
   });
 
   final String token;
@@ -51,6 +56,9 @@ class RemotePadPage extends StatefulWidget {
   /// いまの時刻 (テストで差し替える)。
   final DateTime Function()? now;
 
+  /// 音声入力 (テストで差し替える)。省略時はブラウザの認識を使う。
+  final RemoteVoiceApi? voice;
+
   @override
   State<RemotePadPage> createState() => _RemotePadPageState();
 }
@@ -66,6 +74,9 @@ const Duration kRemoteDoubleTapWindow = Duration(milliseconds: 300);
 
 /// 押してから、親機の状態が変わるのを待つ時間。過ぎたら「入りませんでした」。
 const Duration kRemoteApplyTimeout = Duration(seconds: 8);
+
+/// 音声入力の聞き取りを取りに行く間隔。
+const Duration kRemoteVoicePoll = Duration(milliseconds: 500);
 
 class _RemotePadPageState extends State<RemotePadPage> {
   RemoteInputService? _remoteService;
@@ -118,6 +129,20 @@ class _RemotePadPageState extends State<RemotePadPage> {
   RemoteSendState _send = RemoteSendState.idle;
   String? _sentLabel;
 
+  /// 送った入力が声からか (表示に 🎤 を付ける)。
+  bool _sentByVoice = false;
+
+  /// 音声入力 (チェックボックス。**既定オフ・保存しない**: ユーザ決定
+  /// 2026-12-19。マイクの許可は開くたびに聞かれることがあるので、
+  /// 毎回自分で入れてもらう)。
+  late final RemoteVoiceApi _voice = widget.voice ?? RemoteVoice();
+  late final RemoteVoiceInput _voiceInput = RemoteVoiceInput(now: _now);
+  bool _voiceOn = false;
+  Timer? _voicePollTimer;
+
+  /// JS 側の状態 (listening / downloading / interrupted ...)。
+  String _voiceStatus = 'idle';
+
   /// 送った入力の ID。親機の返事 (合言葉の文書の lastCommandId) と比べる。
   String? _sentId;
   Timer? _applyTimer;
@@ -143,6 +168,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
   void initState() {
     super.initState();
     _device.start();
+    _voice.prepare();
     unawaited(_start());
   }
 
@@ -172,6 +198,10 @@ class _RemotePadPageState extends State<RemotePadPage> {
             _error = 'この入力用 URL は使えません (期限切れか、URL が違います)';
           }
         });
+        // エラー画面ではチェックボックスが消えるので、マイクも止める
+        // (codex 指摘 2026-12-19)。
+        if (info == null) _voiceShutdown();
+        _voiceMark();
         _scheduleIdleTick(info);
         if (info == null) return;
         // 受け付けの回が変わった (付け替え・再開)。前の回の操作は捨てる。
@@ -185,6 +215,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
           _loading = false;
           _error = 'この入力用 URL は使えません (期限切れか、URL が違います)';
         });
+        _voiceShutdown();
       },
     );
   }
@@ -224,7 +255,9 @@ class _RemotePadPageState extends State<RemotePadPage> {
       _sentId = null;
       _sentLabel = null;
       _sentSound = null;
+      _sentByVoice = false;
     });
+    _voiceMark();
   }
 
   /// 待ちの期限 (3 分) が来たら表示を変える。
@@ -241,10 +274,13 @@ class _RemotePadPageState extends State<RemotePadPage> {
 
   void _onMatch(LiveMatch? m) {
     if (!mounted) return;
+    // 親機・別の子機で入った点数も、声の復唱でもう一度入らないようにする。
+    _voiceInput.observeMatch(_match, m);
     setState(() {
       _loading = false;
       _match = m;
     });
+    _voiceMark();
   }
 
   /// 親機の返事を見る。**自分の入力の ID で判定する。** 親機の状態が
@@ -271,6 +307,8 @@ class _RemotePadPageState extends State<RemotePadPage> {
     _applyTimer?.cancel();
     _tapTimer?.cancel();
     _idleTimer?.cancel();
+    _voicePollTimer?.cancel();
+    if (_voiceOn) _voice.stop();
     _device.dispose();
     _picker?.remove();
     _flickAnnotation.dispose();
@@ -323,11 +361,13 @@ class _RemotePadPageState extends State<RemotePadPage> {
     _tapTimer = Timer(kRemoteDoubleTapWindow, () {
       final waiting = _tapNum;
       _tapNum = null;
+      _voiceMark();
       if (waiting != null && mounted) {
         _press(RemoteCommandType.score, waiting, snapshot: _pressedMatch);
       }
     });
     setState(() {});
+    _voiceMark();
   }
 
   /// 1 回目の点数を待っているあいだ。ミス・取り消し・ほかの番号は受けない。
@@ -338,6 +378,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
     _picker = null;
     _pickerKeyNum = null;
     _flickAnnotation.value = 0;
+    _voiceMark();
   }
 
   /// 長押しを始めた。指の周りに印のピッカーを出す。
@@ -355,6 +396,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
           (_) => _FlickPicker(center: globalPos, selected: _flickAnnotation),
     );
     Overlay.of(context).insert(_picker!);
+    _voiceMark();
   }
 
   void _onKeyLongPressMove(int n, Offset fromOrigin) {
@@ -386,10 +428,13 @@ class _RemotePadPageState extends State<RemotePadPage> {
     int value, {
     int annotation = 0,
     LiveMatch? snapshot,
+    bool byVoice = false,
   }) async {
     final m = snapshot ?? _match;
     // 押し始めた後に回が変わっていたら送らない (付け替え・再開の直後)。
-    final session = snapshot != null ? _pressedSession : _session;
+    // **声は押し始めが無い。** 採ると決めた瞬間の回で送る (codex 指摘
+    // 2026-12-19: 手入力用の _pressedSession を読むと送る前に落ちる)。
+    final session = snapshot != null && !byVoice ? _pressedSession : _session;
     if (snapshot != null && session != _session) return;
     if (m == null || _blockedReason() != null) return;
     if (_send == RemoteSendState.sending) return;
@@ -409,6 +454,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
       // **送る前に ID を決めて覚える。** 親機の返事が書き込みの完了より
       // 先に届いても取りこぼさない。
       _sentId = _newCommandId(widget.token);
+      _sentByVoice = byVoice;
       _sentSound =
           type == RemoteCommandType.undo
               ? 'undo'
@@ -422,10 +468,12 @@ class _RemotePadPageState extends State<RemotePadPage> {
                       ? '$value点'
                       : '$value点 ${annotationLabel(annotation)}'));
     });
+    _voiceMark();
     _applyTimer?.cancel();
     _applyTimer = Timer(kRemoteApplyTimeout, () {
       if (!mounted || _send != RemoteSendState.sending) return;
       setState(() => _send = RemoteSendState.notApplied);
+      _voiceMark();
     });
     final id = _sentId!;
     try {
@@ -435,6 +483,107 @@ class _RemotePadPageState extends State<RemotePadPage> {
       if (!mounted || _sentId != id) return;
       _applyTimer?.cancel();
       setState(() => _send = RemoteSendState.notApplied);
+      _voiceMark();
+    }
+  }
+
+  // ── 音声入力 ─────────────────────────────────────────────
+
+  /// いまの状態の鍵。**変わったら、それより前に聞こえた音は捨てる。**
+  ///
+  /// 投擲 (試合・回・セット・番・通し番号) に加えて、入力できない間
+  /// (止まっている・送信中・1 回目待ち・長押し中) も入れる。その間に
+  /// 聞こえた音を、解除されてから採らない (codex 指摘 2026-12-19)。
+  String _voiceStateKey() {
+    final m = _match;
+    return <Object?>[
+      _liveId,
+      _session,
+      m?.currentSetIndex,
+      m?.currentTurnInSet,
+      m?.currentPlayerIndex,
+      m?.currentThrowerId,
+      m?.inputSeq,
+      _blockedReason() != null,
+      _send == RemoteSendState.sending,
+      _waitingSecondTap,
+      _pickerKeyNum != null,
+    ].join('|');
+  }
+
+  /// 状態が変わりうる所で呼ぶ。**描き直しや 0.5 秒の取りに行きを待たない。**
+  /// 同じフレームの中で「止まる → 戻る」が起きても境目を残す (codex 指摘
+  /// 2026-12-19)。
+  void _voiceMark() {
+    if (_voiceOn) _voiceInput.observeState(_voiceStateKey());
+  }
+
+  /// 音声入力を止めて、チェックを外す (URL が使えなくなったときなど)。
+  void _voiceShutdown() {
+    if (!_voiceOn) return;
+    _voicePollTimer?.cancel();
+    _voicePollTimer = null;
+    _voice.stop();
+    if (mounted) {
+      setState(() {
+        _voiceOn = false;
+        _voiceStatus = 'idle';
+      });
+    }
+  }
+
+  /// チェックボックス・「タップで再開」。**タップの処理から直接呼ぶ**
+  /// (iOS は操作の中でしかマイクの音を動かせない)。
+  void _setVoice(bool on) {
+    _device.onUserGesture();
+    if (on) {
+      // 開始は同期的に JS へ入る (読み込み済みなら)。
+      unawaited(
+        _voice.start(
+          modelUrl: kRemoteVoiceModelUrl,
+          grammar: buildVoiceGrammar(),
+        ),
+      );
+      _voicePollTimer?.cancel();
+      _voicePollTimer = Timer.periodic(kRemoteVoicePoll, (_) => _voicePoll());
+      // 開始前に聞こえていた音は使わない。
+      _voiceInput.observeState('start|${_now().microsecondsSinceEpoch}');
+    } else {
+      _voicePollTimer?.cancel();
+      _voicePollTimer = null;
+      _voice.stop();
+    }
+    setState(() {
+      _voiceOn = on;
+      _voiceStatus = on ? 'loading' : 'idle';
+    });
+  }
+
+  void _voicePoll() {
+    if (!mounted || !_voiceOn) return;
+    final st = _voice.status(sinceSeq: _voiceInput.sinceSeq);
+    final status = st['status'];
+    if (status is String && status != _voiceStatus) {
+      setState(() => _voiceStatus = status);
+    }
+    _voiceInput.observeState(_voiceStateKey());
+    final decision = _voiceInput.handle(st);
+    if (decision != null) _voiceAct(decision);
+  }
+
+  /// 採った入力を送る。**ボタンと同じ経路** ([_press]) を通す。
+  void _voiceAct(RemoteVoiceDecision d) {
+    // 押せないとき・手の操作の途中は送らない (ボタンと同じ条件)。
+    if (_blockedReason() != null || _send == RemoteSendState.sending) return;
+    if (_waitingSecondTap || _pickerKeyNum != null) return;
+    final m = _match;
+    if (m == null) return;
+    if (d.isUndo) {
+      // 入ったかに関わらず、まず復唱を止める。
+      _voiceInput.noteUndoAttempt();
+      _press(RemoteCommandType.undo, 0, snapshot: m, byVoice: true);
+    } else {
+      _press(RemoteCommandType.score, d.score!, snapshot: m, byVoice: true);
     }
   }
 
@@ -467,6 +616,9 @@ class _RemotePadPageState extends State<RemotePadPage> {
 
   Widget _buildBody(BuildContext context) {
     final c = context.colors;
+    // 描き直すのは状態が変わったときなので、ここで鍵を取り直す
+    // (0.5 秒の取りに行く間に始まって終わった「入力できない間」も拾う)。
+    if (_voiceOn) _voiceInput.observeState(_voiceStateKey());
     if (_error != null) {
       return _Message(icon: Icons.link_off, text: _error!);
     }
@@ -492,7 +644,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
         // 小さい画面ではボタンを低くする (8 人ぶんの点と並べても収まるよう)。
         final rows = (m.players.length + 3) ~/ 4;
         // タイルは名前・点・直近 3 投の 3 段 (約 64px)。
-        final fixed = 92.0 + rows * 64.0 + 40 + AppSpace.sm * 3 + 60;
+        final fixed = 92.0 + rows * 64.0 + 40 + AppSpace.sm * 3 + 60 + 40;
         final keyHeight = ((box.maxHeight - fixed) / 4.4).clamp(38.0, 64.0);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -559,7 +711,19 @@ class _RemotePadPageState extends State<RemotePadPage> {
             ),
             const SizedBox(height: AppSpace.sm),
             // ── 送った入力の行方 ───────────────────────────────
-            _StatusBar(blocked: blocked, send: _send, label: _sentLabel),
+            _StatusBar(
+              blocked: blocked,
+              send: _send,
+              label: _sentLabel,
+              byVoice: _sentByVoice,
+            ),
+            // ── 音声入力 ─────────────────────────────────────
+            if (_voice.supported)
+              _VoiceRow(
+                on: _voiceOn,
+                status: _voiceStatus,
+                onChanged: _setVoice,
+              ),
             const Spacer(),
             // ── 点数ボタン ───────────────────────────────────
             Padding(
@@ -760,24 +924,41 @@ class _StatusBar extends StatelessWidget {
     required this.blocked,
     required this.send,
     required this.label,
+    this.byVoice = false,
   });
   final String? blocked;
   final RemoteSendState send;
   final String? label;
 
+  /// 声から送った入力か。頭に 🎤 を付ける。
+  final bool byVoice;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final mic = byVoice ? '🎤 ' : '';
+    // **結果と「止まっている理由」を両方出す。** セットを決めた投擲では、
+    // 結果より先に「親機でセットの結果を確認しています」が届き、入った
+    // ことが分からなくなる (codex 指摘 2026-12-19)。
     final (String? text, Color? bg, Color? fg) = switch (send) {
+      RemoteSendState.applied when blocked != null => (
+        '$mic「$label」が入りました\n$blocked',
+        c.successSoft,
+        c.successInk,
+      ),
       _ when blocked != null => (blocked, c.warningSoft, c.warningInk),
-      RemoteSendState.sending => ('「$label」を送っています…', c.infoSoft, c.infoInk),
+      RemoteSendState.sending => (
+        '$mic「$label」を送っています…',
+        c.infoSoft,
+        c.infoInk,
+      ),
       RemoteSendState.applied => (
-        '「$label」が入りました',
+        '$mic「$label」が入りました',
         c.successSoft,
         c.successInk,
       ),
       RemoteSendState.notApplied => (
-        '「$label」は入りませんでした。ほかの入力が先に入ったか、親機で操作中です',
+        '$mic「$label」は入りませんでした。ほかの入力が先に入ったか、親機で操作中です',
         c.dangerSoft,
         c.dangerInk,
       ),
@@ -796,6 +977,87 @@ class _StatusBar extends StatelessWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 13, color: fg, fontWeight: AppWeight.medium),
+      ),
+    );
+  }
+}
+
+/// 音声入力のチェックボックスと、いまの状態。
+class _VoiceRow extends StatelessWidget {
+  const _VoiceRow({
+    required this.on,
+    required this.status,
+    required this.onChanged,
+  });
+
+  final bool on;
+  final String status;
+  final ValueChanged<bool> onChanged;
+
+  /// 止まったので、タップで張り直してもらう状態か。
+  bool get _needsRestart =>
+      on && (status == 'interrupted' || status == 'error');
+
+  String? get _hint {
+    if (!on) return null;
+    return switch (status) {
+      'loading' || 'starting' => '準備しています…',
+      'downloading' => '音声の辞書を取得中 (初回は約 50MB)',
+      'listening' => '「ポイント 5」のように言うと入ります',
+      'interrupted' => 'マイクが止まりました。ここをタップで再開',
+      'denied' => 'マイクが許可されていません (ブラウザの設定を確認)',
+      'unsupported' => 'このブラウザでは使えません',
+      'error' => 'うまく始められませんでした。ここをタップで再開',
+      _ => null,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final hint = _hint;
+    final warn =
+        status == 'interrupted' ||
+        status == 'error' ||
+        status == 'denied' ||
+        status == 'unsupported';
+    return InkWell(
+      key: const ValueKey<String>('remote-voice-row'),
+      onTap: () => onChanged(_needsRestart ? true : !on),
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          children: <Widget>[
+            const SizedBox(width: AppSpace.sm),
+            Checkbox(
+              key: const ValueKey<String>('remote-voice-toggle'),
+              value: on,
+              onChanged: (v) => onChanged(v ?? false),
+            ),
+            Text(
+              '音声入力',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: AppWeight.medium,
+                color: c.ink,
+              ),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            if (hint != null)
+              Expanded(
+                child: Text(
+                  hint,
+                  key: const ValueKey<String>('remote-voice-hint'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: warn ? c.dangerInk : c.inkSecondary,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
