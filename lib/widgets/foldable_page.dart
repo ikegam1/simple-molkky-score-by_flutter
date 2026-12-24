@@ -7,11 +7,16 @@ enum FoldPane { single, first, second }
 /// ウィンドウ座標（論理ピクセル）。左→右、または上→下の順。
 /// 画面の中央とは限らない。キーボードの開閉では分割位置を動かさない。
 List<Rect> foldPanes(MediaQueryData mq, {required bool dual}) {
+  // 各面に操作ボタンと見出しが収まる最小の有効領域。単位は論理ピクセル。
+  const minPaneWidth = 320.0;
+  const minPaneHeight = 280.0;
+  // 半開きでも折り目のすぐ脇をタップせずに済むよう両側に余白を取る。
+  const hingeClearance = 8.0;
   final window = Offset.zero & mq.size;
   final safe = mq.viewPadding.deflateRect(window);
   bool fits(Rect r) {
     final usable = r.intersect(safe);
-    return usable.width >= 320 && usable.height >= 280;
+    return usable.width >= minPaneWidth && usable.height >= minPaneHeight;
   }
 
   final barriers = <Rect>[];
@@ -36,8 +41,7 @@ List<Rect> foldPanes(MediaQueryData mq, {required bool dual}) {
         b.top > 0 &&
         b.bottom < window.bottom;
     if (!vertical && !horizontal) continue;
-    // 半開きでは折り目のすぐ脇も押しにくい。物理ヒンジにも余白を足す。
-    final gap = b.inflate(8);
+    final gap = b.inflate(hingeClearance);
     if (!separating &&
         !DisplayFeatureSubScreen.subScreensInBounds(window, [
           gap,

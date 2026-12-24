@@ -166,9 +166,9 @@ Future<ResumeSnapshot?> loadResumableMatch() async {
   }
 }
 
-const String _kAppVersion = '2.0.15+199';
+const String _kAppVersion = '2.0.16+200';
 // フッター表示用（pubspec.yaml の version と手動で同期する）
-const String _kDisplayVersion = 'v2.0.15';
+const String _kDisplayVersion = 'v2.0.16';
 
 /// Web 版で公開しているプライバシーポリシー URL。App Store / Play Store 審査で
 /// 参照される公式ページ。フッターからも外部ブラウザで開けるようにする。
@@ -2915,7 +2915,9 @@ class _SetupScreenState extends State<SetupScreen> with RouteAware {
                 // 横レイアウト判定。キーボード表示で縦幅だけ縮んだ場合は前回判定を維持。
                 final isLandscape =
                     pane == FoldPane.single &&
-                    (constraints.maxWidth >= 720 ||
+                    ((constraints.maxWidth >= 720 &&
+                            MediaQuery.orientationOf(context) ==
+                                Orientation.landscape) ||
                         _landscapeDetector.resolve(
                           constraints.maxWidth,
                           constraints.maxHeight,
@@ -7563,7 +7565,9 @@ class _GameScreenState extends State<GameScreen>
                 // 横レイアウト判定。キーボード表示で縦幅だけ縮んだ場合は前回判定を維持。
                 final isLandscape =
                     pane == FoldPane.single &&
-                    (constraints.maxWidth >= 720 ||
+                    ((constraints.maxWidth >= 720 &&
+                            MediaQuery.orientationOf(context) ==
+                                Orientation.landscape) ||
                         _landscapeDetector.resolve(
                           constraints.maxWidth,
                           constraints.maxHeight,
@@ -9953,6 +9957,7 @@ class HelpPage extends StatelessWidget {
         '試合画面右上の 📱 (別のスマホから入力) を押すと QR と URL が出ます。'
             '別のスマホで読んで、親機のダイアログを閉じると、そのスマホ (子機) から点数を入れられます。'
             '「入力を受け付ける」をオフにすると止まります',
+        '子機を横にして十分な幅があると、左に全員の点数、右に点数ボタンを表示します。折りたたみ・2画面端末では、折り目やヒンジの両側に分けて表示します。',
         '子機でも、2 回押しで◯、長押し＋フリックで印を付けられます。'
             '子機の「取り消し」で直前の投擲を取り消せます',
         // 子機の音声入力 (2026-12-19)。

@@ -125,6 +125,10 @@ void main() {
     );
     await start(t, GameScreen(match: match, appUserId: ''));
     final game = t.state(find.byType(GameScreen));
+    await change(t, const Size(768, 1024));
+    expect(t.getCenter(find.text('12').last).dy, greaterThan(512));
+    await change(t, const Size(1024, 768));
+    expect(t.getCenter(find.text('12').last).dx, greaterThan(512));
     await change(t, const Size(800, 720), book);
     expect(t.getRect(find.text('8').last).left, greaterThan(384));
     await t.tap(find.text('8').last);

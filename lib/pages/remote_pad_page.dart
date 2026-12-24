@@ -673,91 +673,96 @@ class _RemotePadPageState extends State<RemotePadPage> {
                       : MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                if (pane != FoldPane.second) ...[
-                  // ── いまの番 ─────────────────────────────────────
-                  Container(
-                    key: const ValueKey<String>('remote-current'),
-                    margin: const EdgeInsets.fromLTRB(
-                      AppSpace.md,
-                      AppSpace.md,
-                      AppSpace.md,
-                      AppSpace.sm,
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpace.lg,
-                      vertical: AppSpace.md,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.turnHighlight,
-                      borderRadius: AppRadius.cardAll,
-                      border: Border.all(
-                        color: c.turnHighlightBorder,
-                        width: 1.5,
-                      ),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: <Widget>[
-                              Text(
-                                'SET ${m.currentSetIndex} ・ ターン ${m.currentTurnInSet}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: c.inkSecondary,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '$who の番',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: AppWeight.bold,
-                                  color: c.ink,
-                                ),
-                              ),
-                            ],
+                if (pane != FoldPane.second)
+                  // 余った高さは点数ボタンの直前だけに置く。
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // ── いまの番 ─────────────────────────────────────
+                      Container(
+                        key: const ValueKey<String>('remote-current'),
+                        margin: const EdgeInsets.fromLTRB(
+                          AppSpace.md,
+                          AppSpace.md,
+                          AppSpace.md,
+                          AppSpace.sm,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.lg,
+                          vertical: AppSpace.md,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.turnHighlight,
+                          borderRadius: AppRadius.cardAll,
+                          border: Border.all(
+                            color: c.turnHighlightBorder,
+                            width: 1.5,
                           ),
                         ),
-                        if (current != null)
-                          Text(
-                            '${current.currentScore}',
-                            style: TextStyle(
-                              fontSize: 36,
-                              fontWeight: AppWeight.numeral,
-                              color: c.accentInk,
-                              fontFeatures: kTabularFigures,
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'SET ${m.currentSetIndex} ・ ターン ${m.currentTurnInSet}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.inkSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$who の番',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: AppWeight.bold,
+                                      color: c.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                      ],
-                    ),
+                            if (current != null)
+                              Text(
+                                '${current.currentScore}',
+                                style: TextStyle(
+                                  fontSize: 36,
+                                  fontWeight: AppWeight.numeral,
+                                  color: c.accentInk,
+                                  fontFeatures: kTabularFigures,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      // ── 全員の点 (8 人まで) ─────────────────────────────
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.md,
+                        ),
+                        child: _PlayerGrid(match: m),
+                      ),
+                      const SizedBox(height: AppSpace.sm),
+                      // ── 送った入力の行方 ───────────────────────────────
+                      _StatusBar(
+                        blocked: blocked,
+                        send: _send,
+                        label: _sentLabel,
+                        byVoice: _sentByVoice,
+                      ),
+                      // ── 音声入力 ─────────────────────────────────────
+                      if (_voice.supported)
+                        _VoiceRow(
+                          on: _voiceOn,
+                          status: _voiceStatus,
+                          onChanged: _setVoice,
+                        ),
+                    ],
                   ),
-                  // ── 全員の点 (8 人まで) ─────────────────────────────
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpace.md,
-                    ),
-                    child: _PlayerGrid(match: m),
-                  ),
-                  const SizedBox(height: AppSpace.sm),
-                  // ── 送った入力の行方 ───────────────────────────────
-                  _StatusBar(
-                    blocked: blocked,
-                    send: _send,
-                    label: _sentLabel,
-                    byVoice: _sentByVoice,
-                  ),
-                  // ── 音声入力 ─────────────────────────────────────
-                  if (_voice.supported)
-                    _VoiceRow(
-                      on: _voiceOn,
-                      status: _voiceStatus,
-                      onChanged: _setVoice,
-                    ),
-                ],
                 if (pane != FoldPane.first)
                   // ── 点数ボタン ───────────────────────────────────
                   Padding(

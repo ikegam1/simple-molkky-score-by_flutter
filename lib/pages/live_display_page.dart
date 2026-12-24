@@ -105,6 +105,44 @@ class LiveScoreBoard extends StatelessWidget {
                   child: LayoutBuilder(
                     builder: (context, box) {
                       final count = end - start;
+                      // OBS の単一画面はスクロールできない。細いソースでも全員を一列に保つ。
+                      if (pane == FoldPane.single) {
+                        if (box.biggest.isEmpty) return const SizedBox.shrink();
+                        // 名前・セット数・得点・直近の投擲が入る寸法で組んでから縮小する。
+                        const minCardSize = 160.0;
+                        const gap = 8.0;
+                        final rowWidth =
+                            minCardSize * count + gap * (count - 1);
+                        final scale = math.max(
+                          1.0,
+                          math.max(
+                            rowWidth / box.maxWidth,
+                            minCardSize / box.maxHeight,
+                          ),
+                        );
+                        return FittedBox(
+                          child: SizedBox(
+                            width: box.maxWidth * scale,
+                            height: box.maxHeight * scale,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (var i = 0; i < count; i++) ...[
+                                  if (i > 0) const SizedBox(width: gap),
+                                  Expanded(
+                                    child: _PlayerCard(
+                                      player: live.players[i],
+                                      isCurrent:
+                                          i == live.currentPlayerIndex &&
+                                          !live.isEnded,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        );
+                      }
                       final maxColumns = (box.maxWidth / 188).floor().clamp(
                         1,
                         count,

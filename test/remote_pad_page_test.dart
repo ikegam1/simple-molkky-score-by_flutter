@@ -216,6 +216,47 @@ void main() {
       await tester.pump();
     }
   });
+
+  for (final size in const [Size(390, 844), Size(360, 640)]) {
+    testWidgets('縦持ちの子機は全員の点を手番の直下に置く $size', (tester) async {
+      await pump(tester, size: size);
+      await feed(tester);
+      final current = tester.getRect(
+        find.byKey(const ValueKey<String>('remote-current')),
+      );
+      final top = tester.getTopLeft(find.text('Alice')).dy;
+      expect(top - current.bottom, inInclusiveRange(0, 16));
+      expect(
+        tester
+            .getBottomLeft(find.byKey(const ValueKey<String>('remote-miss')))
+            .dy,
+        greaterThan(size.height - 40),
+      );
+    });
+  }
+  testWidgets('OBS の単一画面では4人の得点が同じ行に収まる', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in const [
+      Size(600, 250),
+      Size(1280, 300),
+      Size(1920, 1080),
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LiveScoreBoard(live: match(scores: [41, 42, 43, 44])),
+        ),
+      );
+      final first = tester.getCenter(find.text('41'));
+      for (final score in ['41', '42', '43', '44']) {
+        final rect = tester.getRect(find.text(score));
+        expect(rect.center.dy, closeTo(first.dy, 1), reason: '$size');
+        expect(rect.bottom, lessThanOrEqualTo(size.height));
+        expect(rect.right, lessThanOrEqualTo(size.width));
+      }
+    }
+  });
   testWidgets('いまの番と全員の点が出る', (tester) async {
     await pump(tester);
     await feed(tester);
