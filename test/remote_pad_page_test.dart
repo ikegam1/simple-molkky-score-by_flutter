@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:ui' show DisplayFeature, DisplayFeatureType, DisplayFeatureState;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:simple_molkky_score/logic/remote_input.dart';
 import 'package:simple_molkky_score/models/live_match.dart';
+import 'package:simple_molkky_score/pages/live_display_page.dart';
 import 'package:simple_molkky_score/pages/remote_pad_page.dart';
 import 'package:simple_molkky_score/services/remote_input_service.dart';
 import 'package:simple_molkky_score/ui/app_theme.dart';
@@ -168,6 +170,52 @@ void main() {
     await tester.pump();
   }
 
+  const hinge = DisplayFeature(
+    bounds: Rect.fromLTWH(456, 0, 24, 720),
+    type: DisplayFeatureType.hinge,
+    state: DisplayFeatureState.postureFlat,
+  );
+  testWidgets('子機の送信待ちに閉じても再購読や二重送信をしない', (tester) async {
+    await pump(tester, size: const Size(936, 720));
+    await feed(tester);
+    tester.view.displayFeatures = [hinge];
+    await tester.pump();
+    final key = find.byKey(const ValueKey<String>('remote-key-7'));
+    expect(tester.getRect(key).left, greaterThan(480));
+    expect(tester.getRect(find.text('Bob の番')).right, lessThan(456));
+    await tester.tap(key);
+    tester.view.displayFeatures = [];
+    tester.view.physicalSize = const Size(456, 720);
+    await tester.pump(
+      kRemoteDoubleTapWindow + const Duration(milliseconds: 10),
+    );
+    tester.view.physicalSize = const Size(720, 456);
+    await tester.pump();
+    expect(tester.getRect(key).left, greaterThan(360));
+    expect(watched, ['live1234']);
+    expect(sent.single.value, 7);
+    expect(sent.single.expectedSeq, 12);
+  });
+  testWidgets('ライブ表示はヒンジをまたがず、回転後も得点を更新する', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(936, 720);
+    tester.view.displayFeatures = [hinge];
+    await tester.pumpWidget(MaterialApp(home: LiveScoreBoard(live: match())));
+    expect(tester.getRect(find.text('Alice')).right, lessThan(456));
+    expect(tester.getRect(find.text('Diana')).left, greaterThan(480));
+    tester.view.displayFeatures = [];
+    for (final size in const [Size(320, 568), Size(678, 466), Size(951, 669)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LiveScoreBoard(live: match(scores: [49, 23, 24, 25])),
+        ),
+      );
+      expect(find.text('49'), findsOneWidget);
+      await tester.pump();
+    }
+  });
   testWidgets('いまの番と全員の点が出る', (tester) async {
     await pump(tester);
     await feed(tester);

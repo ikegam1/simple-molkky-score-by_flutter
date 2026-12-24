@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../models/live_match.dart';
+import '../widgets/foldable_page.dart';
 import '../services/live_match_service.dart';
 
 /// OBS等の配信ソフトに埋め込むためのライブ表示ページ。
@@ -16,11 +19,21 @@ class LiveDisplayPage extends StatefulWidget {
 
 class _LiveDisplayPageState extends State<LiveDisplayPage> {
   late final LiveMatchService _service;
+  late Stream<LiveMatch?> _updates;
+
+  @override
+  void didUpdateWidget(LiveDisplayPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.liveId != widget.liveId) {
+      _updates = _service.watchLiveMatch(widget.liveId);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _service = LiveMatchService();
+    _updates = _service.watchLiveMatch(widget.liveId);
   }
 
   @override
@@ -28,7 +41,7 @@ class _LiveDisplayPageState extends State<LiveDisplayPage> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: StreamBuilder<LiveMatch?>(
-        stream: _service.watchLiveMatch(widget.liveId),
+        stream: _updates,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const _CenterMessage(text: '読み込み中...');
@@ -40,7 +53,7 @@ class _LiveDisplayPageState extends State<LiveDisplayPage> {
           if (live == null) {
             return const _CenterMessage(text: 'ライブ表示は見つかりませんでした。');
           }
-          return _LiveDisplayBody(live: live);
+          return LiveScoreBoard(live: live);
         },
       ),
     );
@@ -67,42 +80,67 @@ class _CenterMessage extends StatelessWidget {
   }
 }
 
-class _LiveDisplayBody extends StatelessWidget {
-  const _LiveDisplayBody({required this.live});
+/// OBS の透明背景を維持しつつ、選手を並び順のまま各面に割り当てる。
+class LiveScoreBoard extends StatelessWidget {
+  const LiveScoreBoard({super.key, required this.live});
   final LiveMatch live;
-
   @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _Header(live: live),
-            const SizedBox(height: 12),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (int i = 0; i < live.players.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(
-                      child: _PlayerCard(
-                        player: live.players[i],
-                        isCurrent:
-                            i == live.currentPlayerIndex && !live.isEnded,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => FoldablePage(
+    backgroundColor: Colors.transparent,
+    dual: live.players.length > 1,
+    builder: (context, pane) {
+      final middle = (live.players.length + 1) ~/ 2;
+      final start = pane == FoldPane.second ? middle : 0;
+      final end = pane == FoldPane.first ? middle : live.players.length;
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Header(live: live),
+              const SizedBox(height: 8),
+              if (end > start)
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final count = end - start;
+                      final maxColumns = (box.maxWidth / 188).floor().clamp(
+                        1,
+                        count,
+                      );
+                      final rows = (count / maxColumns).ceil();
+                      final columns = (count / rows).ceil();
+                      final height = math.max(
+                        114.0,
+                        (box.maxHeight - 8 * (rows - 1)) / rows,
+                      );
+                      return GridView.builder(
+                        padding: EdgeInsets.zero,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          mainAxisExtent: height,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                        ),
+                        itemCount: count,
+                        itemBuilder:
+                            (context, i) => _PlayerCard(
+                              player: live.players[start + i],
+                              isCurrent:
+                                  start + i == live.currentPlayerIndex &&
+                                  !live.isEnded,
+                            ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }
 
 class _Header extends StatelessWidget {
@@ -117,21 +155,30 @@ class _Header extends StatelessWidget {
         color: Colors.black.withValues(alpha: 0.65),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Icon(Icons.sports_score, color: Colors.white, size: 22),
-          const SizedBox(width: 8),
-          Text(
-            live.isEnded
-                ? '試合終了'
-                : 'Set ${live.currentSetIndex} / Turn ${live.currentTurnInSet}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.sports_score, color: Colors.white, size: 22),
+                const SizedBox(width: 8),
+                Text(
+                  live.isEnded
+                      ? '試合終了'
+                      : 'Set ${live.currentSetIndex} / Turn ${live.currentTurnInSet}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ],
             ),
           ),
-          const Spacer(),
           Text(
             live.matchTypeLabel,
             style: const TextStyle(
@@ -190,20 +237,28 @@ class _PlayerCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          Center(
-            child: Text(
-              '${player.currentScore}',
-              style: TextStyle(
-                color: accent,
-                fontSize: 96,
-                fontWeight: FontWeight.w900,
-                height: 1.0,
-                fontFeatures: const [],
+          Expanded(
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '${player.currentScore}',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 96,
+                    fontWeight: FontWeight.w900,
+                    height: 1.0,
+                    fontFeatures: const [],
+                  ),
+                ),
               ),
             ),
           ),
           const SizedBox(height: 8),
-          _RecentThrows(throws: player.recentThrows),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: _RecentThrows(throws: player.recentThrows),
+          ),
         ],
       ),
     );

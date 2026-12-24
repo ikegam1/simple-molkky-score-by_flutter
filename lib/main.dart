@@ -34,6 +34,7 @@ import 'logic/pin_button_layout.dart';
 import 'logic/throw_edit.dart';
 import 'logic/running_total.dart';
 import 'widgets/adaptive_dialog.dart';
+import 'widgets/foldable_page.dart';
 import 'widgets/match_result_card.dart';
 import 'ui/app_colors.dart';
 import 'ui/app_theme.dart';
@@ -2818,312 +2819,353 @@ class _SetupScreenState extends State<SetupScreen> with RouteAware {
     final turnLimitOptions = [0, ...List<int>.generate(8, (i) => i + 5)];
     final timeLimitOptions = [0, ...List<int>.generate(56, (i) => i + 5)];
 
-    return Scaffold(
-      appBar: AppBar(
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        leading: TextButton(
-          onPressed: () {
-            final current = Localizations.localeOf(context).languageCode;
-            EasyMolkkyApp.of(context).setLocale(
-              current == 'ja' ? const Locale('en') : const Locale('ja'),
-            );
-          },
-          child: Text(
-            Localizations.localeOf(context).languageCode == 'ja' ? 'EN' : 'JA',
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-          ),
-        ),
-        actions: [
-          // 画面の明暗。押すたびに ライト → ダーク → 端末に合わせる と回る。
-          _ThemeModeButton(),
-          IconButton(
-            // 連携済 (Google or Apple) は緑、未連携は青。
-            icon: Icon(
-              _isAppleLinked ? Icons.apple : Icons.account_circle,
-              size: 22,
-              color:
-                  (_isGoogleLinked || _isAppleLinked)
-                      ? context.colors.success
-                      : context.colors.google,
-            ),
-            onPressed: _showGoogleSignInDialog,
-            tooltip:
-                _isGoogleLinked
-                    ? 'Google連携済み'
-                    : _isAppleLinked
-                    ? 'Apple連携済み'
-                    : 'アカウント連携',
-          ),
-          IconButton(
-            icon: const Icon(Icons.help_outline),
-            onPressed:
-                () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (c) => const HelpPage()),
-                ),
-            tooltip: t.get('help_title'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.history),
-            onPressed:
-                _firebaseUid.isEmpty
-                    ? null
-                    : () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (c) => GlobalHistoryPage(uid: _firebaseUid),
+    return FoldablePage(
+      dual: true,
+      builder: (context, pane) {
+        final settings = pane == FoldPane.second;
+        return Scaffold(
+          // 名前入力は別ルートのダイアログ。背後の設定欄まで縮めない。
+          resizeToAvoidBottomInset: false,
+          appBar:
+              settings
+                  ? null
+                  : AppBar(
+                    elevation: 0,
+                    backgroundColor: Colors.transparent,
+                    leading: TextButton(
+                      onPressed: () {
+                        final current =
+                            Localizations.localeOf(context).languageCode;
+                        EasyMolkkyApp.of(context).setLocale(
+                          current == 'ja'
+                              ? const Locale('en')
+                              : const Locale('ja'),
+                        );
+                      },
+                      child: Text(
+                        Localizations.localeOf(context).languageCode == 'ja'
+                            ? 'EN'
+                            : 'JA',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
                       ),
                     ),
-            tooltip: t.get('match_history'),
-          ),
-        ],
-      ),
-      extendBodyBehindAppBar: true,
-      // アプリ版で TextField 既定の onTapOutside だけでは
-      // 入力欄外の空きスペースをタップしてもフォーカスが外れにくいため、
-      // Body 全体をタップ検出でラップし、フォームが受けなかった
-      // タップをフォールバックで拾って unfocus する。
-      body: GestureDetector(
-        onTap: _dismissNameFocusIfActive,
-        behavior: HitTestBehavior.translucent,
-        child: LayoutBuilder(
-          builder: (_, constraints) {
-            // 横レイアウト判定。キーボード表示で縦幅だけ縮んだ場合は前回判定を維持。
-            final isLandscape = _landscapeDetector.resolve(
-              constraints.maxWidth,
-              constraints.maxHeight,
-            );
-            if (isLandscape) {
-              return _buildLandscapeBody(context, t, options, selfTurnEnabled);
-            }
-            // --- 縦向き（変更なし）---
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16.0, 60.0, 16.0, 16.0),
-              child: Column(
-                children: [
-                  const SizedBox(height: 20),
-                  Text(
-                    t.get('app_title'),
-                    style: TextStyle(
-                      fontSize: 28,
-                      fontWeight: FontWeight.bold,
-                      color: context.colors.accent,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  _buildPlayerEntryButton(t),
-                  _buildResumeCard(),
-                  Expanded(
-                    child: ReorderableListView(
-                      onReorder: (o, n) {
-                        setState(() {
-                          if (o < n) n -= 1;
-                          _registeredPlayers.insert(
-                            n,
-                            _registeredPlayers.removeAt(o),
-                          );
-                        });
-                        _savePlayers();
-                      },
-                      children: [
-                        for (int i = 0; i < _registeredPlayers.length; i++)
-                          ListTile(
-                            key: Key(_registeredPlayers[i].id),
-                            leading: const Icon(Icons.drag_handle),
-                            title: Text(
-                              '${i + 1}. ${_registeredPlayers[i].name}',
+                    actions: [
+                      // 画面の明暗。押すたびに ライト → ダーク → 端末に合わせる と回る。
+                      _ThemeModeButton(),
+                      IconButton(
+                        // 連携済 (Google or Apple) は緑、未連携は青。
+                        icon: Icon(
+                          _isAppleLinked ? Icons.apple : Icons.account_circle,
+                          size: 22,
+                          color:
+                              (_isGoogleLinked || _isAppleLinked)
+                                  ? context.colors.success
+                                  : context.colors.google,
+                        ),
+                        onPressed: _showGoogleSignInDialog,
+                        tooltip:
+                            _isGoogleLinked
+                                ? 'Google連携済み'
+                                : _isAppleLinked
+                                ? 'Apple連携済み'
+                                : 'アカウント連携',
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.help_outline),
+                        onPressed:
+                            () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (c) => const HelpPage(),
+                              ),
                             ),
-                            // **チームの番号はここにも出す**
-                            // (ユーザ要望 2026-12-03)。プレイヤー設定の
-                            // ダイアログを開かなくても振り分けを直せる。
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_teamMode)
-                                  _buildTeamPicker(_registeredPlayers[i]),
-                                IconButton(
-                                  icon: const Icon(Icons.delete),
-                                  onPressed: () {
-                                    setState(() {
-                                      _registeredPlayers.removeAt(i);
-                                    });
-                                    _savePlayers();
-                                  },
+                        tooltip: t.get('help_title'),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.history),
+                        onPressed:
+                            _firebaseUid.isEmpty
+                                ? null
+                                : () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder:
+                                        (c) => GlobalHistoryPage(
+                                          uid: _firebaseUid,
+                                        ),
+                                  ),
                                 ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
+                        tooltip: t.get('match_history'),
+                      ),
+                    ],
                   ),
-                  // **ここは常に出す。**
-                  //
-                  // 以前は名前入力にフォーカスがある間だけ隠していた
-                  // (履歴サジェストと一覧にスペースを譲るため)。だが
-                  // **ゲーム開始ボタンは出したままだった**ので、
-                  // 試合形式を見ないまま開始できてしまい誤操作が増えていた
-                  // (ユーザ報告 2026-12-03)。
-                  //
-                  // 名前の入力をダイアログに移したので、この画面で
-                  // キーボードが出ることが無くなり、隠す理由も無くなった。
-                  ...[
-                    DropdownButtonFormField<int>(
-                      value: _selectedModeKey,
-                      items:
-                          options.entries.map((e) {
-                            final isSelfTurnMode = e.key == -1 || e.key == -3;
-                            final enabled = !isSelfTurnMode || selfTurnEnabled;
-                            return DropdownMenuItem<int>(
-                              value: e.key,
-                              enabled: enabled,
-                              child: Text(
-                                e.value,
-                                style: TextStyle(
-                                  color:
-                                      enabled ? null : context.colors.inkMuted,
+
+          // アプリ版で TextField 既定の onTapOutside だけでは
+          // 入力欄外の空きスペースをタップしてもフォーカスが外れにくいため、
+          // Body 全体をタップ検出でラップし、フォームが受けなかった
+          // タップをフォールバックで拾って unfocus する。
+          body: GestureDetector(
+            onTap: _dismissNameFocusIfActive,
+            behavior: HitTestBehavior.translucent,
+            child: LayoutBuilder(
+              builder: (_, constraints) {
+                // 横レイアウト判定。キーボード表示で縦幅だけ縮んだ場合は前回判定を維持。
+                final isLandscape =
+                    pane == FoldPane.single &&
+                    (constraints.maxWidth >= 720 ||
+                        _landscapeDetector.resolve(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        ));
+                if (pane != FoldPane.single || isLandscape) {
+                  return _buildLandscapeBody(
+                    context,
+                    t,
+                    options,
+                    selfTurnEnabled,
+                    pane,
+                  );
+                }
+                // --- 縦向き（変更なし）---
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(16.0, 0, 16.0, 16.0),
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 20),
+                      Text(
+                        t.get('app_title'),
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: context.colors.accent,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      _buildPlayerEntryButton(t),
+                      _buildResumeCard(),
+                      Expanded(
+                        child: ReorderableListView(
+                          onReorder: (o, n) {
+                            setState(() {
+                              if (o < n) n -= 1;
+                              _registeredPlayers.insert(
+                                n,
+                                _registeredPlayers.removeAt(o),
+                              );
+                            });
+                            _savePlayers();
+                          },
+                          children: [
+                            for (int i = 0; i < _registeredPlayers.length; i++)
+                              ListTile(
+                                key: Key(_registeredPlayers[i].id),
+                                leading: const Icon(Icons.drag_handle),
+                                title: Text(
+                                  '${i + 1}. ${_registeredPlayers[i].name}',
+                                ),
+                                // **チームの番号はここにも出す**
+                                // (ユーザ要望 2026-12-03)。プレイヤー設定の
+                                // ダイアログを開かなくても振り分けを直せる。
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (_teamMode)
+                                      _buildTeamPicker(_registeredPlayers[i]),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete),
+                                      onPressed: () {
+                                        setState(() {
+                                          _registeredPlayers.removeAt(i);
+                                        });
+                                        _savePlayers();
+                                      },
+                                    ),
+                                  ],
                                 ),
                               ),
-                            );
-                          }).toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => _selectedModeKey = v);
-                      },
-                      decoration: InputDecoration(
-                        labelText: t.get('game_mode'),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 10),
-                    // ターン制限と試合時間制限は同じ行に置き、設定を一目で
-                    // 確認・変更できるようにする。
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            value: _selectedTurnLimit,
-                            isExpanded: true,
-                            items:
-                                turnLimitOptions
-                                    .map(
-                                      (v) => DropdownMenuItem<int>(
-                                        value: v,
-                                        child: Text(
-                                          v == 0 ? t.get('no_limit') : '$v',
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _selectedTurnLimit = v);
-                              }
-                            },
-                            decoration: InputDecoration(
-                              labelText: t.get('turn_limit_setting'),
-                            ),
+                      // **ここは常に出す。**
+                      //
+                      // 以前は名前入力にフォーカスがある間だけ隠していた
+                      // (履歴サジェストと一覧にスペースを譲るため)。だが
+                      // **ゲーム開始ボタンは出したままだった**ので、
+                      // 試合形式を見ないまま開始できてしまい誤操作が増えていた
+                      // (ユーザ報告 2026-12-03)。
+                      //
+                      // 名前の入力をダイアログに移したので、この画面で
+                      // キーボードが出ることが無くなり、隠す理由も無くなった。
+                      ...[
+                        DropdownButtonFormField<int>(
+                          value: _selectedModeKey,
+                          items:
+                              options.entries.map((e) {
+                                final isSelfTurnMode =
+                                    e.key == -1 || e.key == -3;
+                                final enabled =
+                                    !isSelfTurnMode || selfTurnEnabled;
+                                return DropdownMenuItem<int>(
+                                  value: e.key,
+                                  enabled: enabled,
+                                  child: Text(
+                                    e.value,
+                                    style: TextStyle(
+                                      color:
+                                          enabled
+                                              ? null
+                                              : context.colors.inkMuted,
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                          onChanged: (v) {
+                            if (v != null) setState(() => _selectedModeKey = v);
+                          },
+                          decoration: InputDecoration(
+                            labelText: t.get('game_mode'),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: DropdownButtonFormField<int>(
-                            value: _selectedTimeLimitMinutes,
-                            isExpanded: true,
-                            items:
-                                timeLimitOptions
-                                    .map(
-                                      (v) => DropdownMenuItem<int>(
-                                        value: v,
-                                        child: Text(
-                                          v == 0
-                                              ? t.get('no_limit')
-                                              : t.get(
-                                                'minutes_suffix',
-                                                args: {'n': '$v'},
-                                              ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _selectedTimeLimitMinutes = v);
-                              }
-                            },
-                            decoration: InputDecoration(
-                              labelText: t.get('time_limit_setting'),
+                        const SizedBox(height: 10),
+                        // ターン制限と試合時間制限は同じ行に置き、設定を一目で
+                        // 確認・変更できるようにする。
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<int>(
+                                value: _selectedTurnLimit,
+                                isExpanded: true,
+                                items:
+                                    turnLimitOptions
+                                        .map(
+                                          (v) => DropdownMenuItem<int>(
+                                            value: v,
+                                            child: Text(
+                                              v == 0 ? t.get('no_limit') : '$v',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _selectedTurnLimit = v);
+                                  }
+                                },
+                                decoration: InputDecoration(
+                                  labelText: t.get('turn_limit_setting'),
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: DropdownButtonFormField<int>(
+                                value: _selectedTimeLimitMinutes,
+                                isExpanded: true,
+                                items:
+                                    timeLimitOptions
+                                        .map(
+                                          (v) => DropdownMenuItem<int>(
+                                            value: v,
+                                            child: Text(
+                                              v == 0
+                                                  ? t.get('no_limit')
+                                                  : t.get(
+                                                    'minutes_suffix',
+                                                    args: {'n': '$v'},
+                                                  ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        )
+                                        .toList(),
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(
+                                      () => _selectedTimeLimitMinutes = v,
+                                    );
+                                  }
+                                },
+                                decoration: InputDecoration(
+                                  labelText: t.get('time_limit_setting'),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  // 投げ順ルーレット (2 人以上のときのみ表示)
-                  // タイトルのみコンパクトに、説明文は載せない (ユーザ要望)
-                  if (_registeredPlayers.length >= 2)
-                    InkWell(
-                      onTap:
-                          () => setState(
-                            () =>
-                                _useThrowOrderRoulette =
-                                    !_useThrowOrderRoulette,
+                      const SizedBox(height: 10),
+                      // 投げ順ルーレット (2 人以上のときのみ表示)
+                      // タイトルのみコンパクトに、説明文は載せない (ユーザ要望)
+                      if (_registeredPlayers.length >= 2)
+                        InkWell(
+                          onTap:
+                              () => setState(
+                                () =>
+                                    _useThrowOrderRoulette =
+                                        !_useThrowOrderRoulette,
+                              ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 24,
+                                height: 24,
+                                child: Checkbox(
+                                  value: _useThrowOrderRoulette,
+                                  onChanged:
+                                      (v) => setState(
+                                        () =>
+                                            _useThrowOrderRoulette = v ?? false,
+                                      ),
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                t.get('throw_order_roulette'),
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ],
                           ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: Checkbox(
-                              value: _useThrowOrderRoulette,
-                              onChanged:
-                                  (v) => setState(
-                                    () => _useThrowOrderRoulette = v ?? false,
-                                  ),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                            ),
+                        ),
+                      ElevatedButton(
+                        onPressed:
+                            _registeredPlayers.isEmpty ? null : _startMatch,
+                        // 色はテーマ (塗りの主ボタン) に任せる。押せないときの
+                        // 色もテーマ側で読める組み合わせにしてある。
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(double.infinity, 50),
+                        ),
+                        child: Text(
+                          t.get('start_game'),
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: AppWeight.bold,
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            t.get('throw_order_roulette'),
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ElevatedButton(
-                    onPressed: _registeredPlayers.isEmpty ? null : _startMatch,
-                    // 色はテーマ (塗りの主ボタン) に任せる。押せないときの
-                    // 色もテーマ側で読める組み合わせにしてある。
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 50),
-                    ),
-                    child: Text(
-                      t.get('start_game'),
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: AppWeight.bold,
+                      const SizedBox(height: 8),
+                      // リンクを先に置く。Android のシステムナビゲーションに近い
+                      // 位置へ情報を置かず、1 行にまとめて十分なタップ領域を確保する。
+                      _SetupFooter(
+                        firebaseUid: _firebaseUid,
+                        showAccountActions: _isGoogleLinked || _isAppleLinked,
+                        onSignOut: _signOut,
+                        onDeleteAccount: _deleteAccount,
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  // リンクを先に置く。Android のシステムナビゲーションに近い
-                  // 位置へ情報を置かず、1 行にまとめて十分なタップ領域を確保する。
-                  _SetupFooter(
-                    firebaseUid: _firebaseUid,
-                    showAccountActions: _isGoogleLinked || _isAppleLinked,
-                    onSignOut: _signOut,
-                    onDeleteAccount: _deleteAccount,
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
+                );
+              },
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -3132,6 +3174,7 @@ class _SetupScreenState extends State<SetupScreen> with RouteAware {
     L10n t,
     Map<int, String> options,
     bool selfTurnEnabled,
+    FoldPane pane,
   ) {
     final turnLimitOptions = [0, ...List<int>.generate(8, (i) => i + 5)];
     final timeLimitOptions = [0, ...List<int>.generate(56, (i) => i + 5)];
@@ -3142,246 +3185,264 @@ class _SetupScreenState extends State<SetupScreen> with RouteAware {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // 左：タイトル + 入力 + プレイヤーリスト
-            Expanded(
-              flex: 3,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    t.get('app_title'),
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: context.colors.accent,
+            if (pane != FoldPane.second)
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      t.get('app_title'),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: context.colors.accent,
+                      ),
+                      textAlign: TextAlign.center,
                     ),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 4),
-                  _buildPlayerEntryButton(t, dense: true),
-                  _buildResumeCard(),
-                  Expanded(
-                    child: ReorderableListView(
-                      onReorder: (o, n) {
-                        setState(() {
-                          if (o < n) n -= 1;
-                          _registeredPlayers.insert(
-                            n,
-                            _registeredPlayers.removeAt(o),
-                          );
-                        });
-                        _savePlayers();
-                      },
-                      children: [
-                        for (int i = 0; i < _registeredPlayers.length; i++)
-                          ListTile(
-                            key: Key(_registeredPlayers[i].id),
-                            leading: const Icon(Icons.drag_handle, size: 18),
-                            title: Text(
-                              '${i + 1}. ${_registeredPlayers[i].name}',
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_teamMode)
-                                  _buildTeamPicker(
-                                    _registeredPlayers[i],
-                                    dense: true,
-                                  ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete, size: 18),
-                                  onPressed: () {
-                                    setState(() {
-                                      _registeredPlayers.removeAt(i);
-                                    });
-                                    _savePlayers();
-                                  },
-                                ),
-                              ],
-                            ),
-                            dense: true,
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            // 右：モード選択 + ボタン類
-            Expanded(
-              flex: 2,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // **常に見える。** 縦向きと同じ理由で隠すのをやめた
-                  // (名前の入力をダイアログに移したので、この画面で
-                  // キーボードが出ない)。
-                  Builder(
-                    builder:
-                        (_) => Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            DropdownButtonFormField<int>(
-                              value: _selectedModeKey,
-                              items:
-                                  options.entries.map((e) {
-                                    final isSelfTurnMode =
-                                        e.key == -1 || e.key == -3;
-                                    final enabled =
-                                        !isSelfTurnMode || selfTurnEnabled;
-                                    return DropdownMenuItem<int>(
-                                      value: e.key,
-                                      enabled: enabled,
-                                      child: Text(
-                                        e.value,
-                                        style: TextStyle(
-                                          color:
-                                              enabled
-                                                  ? null
-                                                  : context.colors.inkMuted,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    );
-                                  }).toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _selectedModeKey = v);
-                                }
-                              },
-                              decoration: InputDecoration(
-                                labelText: t.get('game_mode'),
-                                isDense: true,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            DropdownButtonFormField<int>(
-                              value: _selectedTurnLimit,
-                              items:
-                                  turnLimitOptions
-                                      .map(
-                                        (v) => DropdownMenuItem<int>(
-                                          value: v,
-                                          child: Text(
-                                            v == 0 ? t.get('no_limit') : '$v',
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ),
-                                      )
-                                      .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _selectedTurnLimit = v);
-                                }
-                              },
-                              decoration: InputDecoration(
-                                labelText: t.get('turn_limit_setting'),
-                                isDense: true,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            DropdownButtonFormField<int>(
-                              value: _selectedTimeLimitMinutes,
-                              items:
-                                  timeLimitOptions
-                                      .map(
-                                        (v) => DropdownMenuItem<int>(
-                                          value: v,
-                                          child: Text(
-                                            v == 0
-                                                ? t.get('no_limit')
-                                                : t.get(
-                                                  'minutes_suffix',
-                                                  args: {'n': '$v'},
-                                                ),
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ),
-                                      )
-                                      .toList(),
-                              onChanged: (v) {
-                                if (v != null) {
-                                  setState(() => _selectedTimeLimitMinutes = v);
-                                }
-                              },
-                              decoration: InputDecoration(
-                                labelText: t.get('time_limit_setting'),
-                                isDense: true,
-                              ),
-                            ),
-                          ],
-                        ),
-                  ),
-                  const SizedBox(height: 8),
-                  // 投げ順ルーレット (2 人以上のときのみ表示)
-                  if (_registeredPlayers.length >= 2)
-                    InkWell(
-                      onTap:
-                          () => setState(
-                            () =>
-                                _useThrowOrderRoulette =
-                                    !_useThrowOrderRoulette,
-                          ),
-                      child: Row(
+                    const SizedBox(height: 4),
+                    _buildPlayerEntryButton(t, dense: true),
+                    _buildResumeCard(),
+                    Expanded(
+                      child: ReorderableListView(
+                        onReorder: (o, n) {
+                          setState(() {
+                            if (o < n) n -= 1;
+                            _registeredPlayers.insert(
+                              n,
+                              _registeredPlayers.removeAt(o),
+                            );
+                          });
+                          _savePlayers();
+                        },
                         children: [
-                          SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: Checkbox(
-                              value: _useThrowOrderRoulette,
-                              onChanged:
-                                  (v) => setState(
-                                    () => _useThrowOrderRoulette = v ?? false,
+                          for (int i = 0; i < _registeredPlayers.length; i++)
+                            ListTile(
+                              key: Key(_registeredPlayers[i].id),
+                              leading: const Icon(Icons.drag_handle, size: 18),
+                              title: Text(
+                                '${i + 1}. ${_registeredPlayers[i].name}',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_teamMode)
+                                    _buildTeamPicker(
+                                      _registeredPlayers[i],
+                                      dense: true,
+                                    ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete, size: 18),
+                                    onPressed: () {
+                                      setState(() {
+                                        _registeredPlayers.removeAt(i);
+                                      });
+                                      _savePlayers();
+                                    },
                                   ),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
+                                ],
+                              ),
+                              dense: true,
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            t.get('throw_order_roulette'),
-                            style: const TextStyle(fontSize: 12),
-                          ),
                         ],
                       ),
                     ),
-                  ElevatedButton(
-                    onPressed: _registeredPlayers.isEmpty ? null : _startMatch,
-                    // 色はテーマ (塗りの主ボタン) に任せる。押せないときの
-                    // 色もテーマ側で読める組み合わせにしてある。
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 44),
-                    ),
-                    child: Text(
-                      t.get('start_game'),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: AppWeight.bold,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  _SetupFooter(
-                    compact: true,
-                    firebaseUid: _firebaseUid,
-                    showAccountActions: _isGoogleLinked || _isAppleLinked,
-                    onSignOut: _signOut,
-                    onDeleteAccount: _deleteAccount,
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            if (pane == FoldPane.single) const SizedBox(width: 12),
+            // 右：モード選択 + ボタン類
+            if (pane != FoldPane.first)
+              Expanded(
+                flex: 2,
+                child: _settingsPanel(
+                  pane,
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // **常に見える。** 縦向きと同じ理由で隠すのをやめた
+                      // (名前の入力をダイアログに移したので、この画面で
+                      // キーボードが出ない)。
+                      Builder(
+                        builder:
+                            (_) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                DropdownButtonFormField<int>(
+                                  value: _selectedModeKey,
+                                  items:
+                                      options.entries.map((e) {
+                                        final isSelfTurnMode =
+                                            e.key == -1 || e.key == -3;
+                                        final enabled =
+                                            !isSelfTurnMode || selfTurnEnabled;
+                                        return DropdownMenuItem<int>(
+                                          value: e.key,
+                                          enabled: enabled,
+                                          child: Text(
+                                            e.value,
+                                            style: TextStyle(
+                                              color:
+                                                  enabled
+                                                      ? null
+                                                      : context.colors.inkMuted,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => _selectedModeKey = v);
+                                    }
+                                  },
+                                  decoration: InputDecoration(
+                                    labelText: t.get('game_mode'),
+                                    isDense: true,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                DropdownButtonFormField<int>(
+                                  value: _selectedTurnLimit,
+                                  items:
+                                      turnLimitOptions
+                                          .map(
+                                            (v) => DropdownMenuItem<int>(
+                                              value: v,
+                                              child: Text(
+                                                v == 0
+                                                    ? t.get('no_limit')
+                                                    : '$v',
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                          .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => _selectedTurnLimit = v);
+                                    }
+                                  },
+                                  decoration: InputDecoration(
+                                    labelText: t.get('turn_limit_setting'),
+                                    isDense: true,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                DropdownButtonFormField<int>(
+                                  value: _selectedTimeLimitMinutes,
+                                  items:
+                                      timeLimitOptions
+                                          .map(
+                                            (v) => DropdownMenuItem<int>(
+                                              value: v,
+                                              child: Text(
+                                                v == 0
+                                                    ? t.get('no_limit')
+                                                    : t.get(
+                                                      'minutes_suffix',
+                                                      args: {'n': '$v'},
+                                                    ),
+                                                style: const TextStyle(
+                                                  fontSize: 13,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                          .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(
+                                        () => _selectedTimeLimitMinutes = v,
+                                      );
+                                    }
+                                  },
+                                  decoration: InputDecoration(
+                                    labelText: t.get('time_limit_setting'),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ],
+                            ),
+                      ),
+                      const SizedBox(height: 8),
+                      // 投げ順ルーレット (2 人以上のときのみ表示)
+                      if (_registeredPlayers.length >= 2)
+                        InkWell(
+                          onTap:
+                              () => setState(
+                                () =>
+                                    _useThrowOrderRoulette =
+                                        !_useThrowOrderRoulette,
+                              ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: Checkbox(
+                                  value: _useThrowOrderRoulette,
+                                  onChanged:
+                                      (v) => setState(
+                                        () =>
+                                            _useThrowOrderRoulette = v ?? false,
+                                      ),
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                t.get('throw_order_roulette'),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ElevatedButton(
+                        onPressed:
+                            _registeredPlayers.isEmpty ? null : _startMatch,
+                        // 色はテーマ (塗りの主ボタン) に任せる。押せないときの
+                        // 色もテーマ側で読める組み合わせにしてある。
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(double.infinity, 44),
+                        ),
+                        child: Text(
+                          t.get('start_game'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: AppWeight.bold,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      _SetupFooter(
+                        compact: true,
+                        firebaseUid: _firebaseUid,
+                        showAccountActions: _isGoogleLinked || _isAppleLinked,
+                        onSignOut: _signOut,
+                        onDeleteAccount: _deleteAccount,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _settingsPanel(FoldPane pane, Widget child) {
+    final panel = SingleChildScrollView(child: child);
+    return pane == FoldPane.second
+        ? PaneMenuScope(child: panel)
+        : Center(child: panel);
   }
 }
 
@@ -7404,596 +7465,672 @@ class _GameScreenState extends State<GameScreen>
           Navigator.popUntil(context, (r) => r.isFirst);
         }
       },
-      child: Scaffold(
-        appBar: AppBar(
-          // 試合中は「SET 2」と試合形式「3先」を並べて出す。
-          // 途中でセット数を延ばせるので、いまどの形式で戦っているかが
-          // 分からなくなりやすい (ユーザ要望 2026-09-19)。
-          title:
-              isSelfTurn
-                  ? Text(
-                    t.get(
-                      'self5turn_challenge_n',
-                      args: {'n': '${widget.match.currentSetIndex}'},
-                    ),
-                  )
-                  : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          t.get(
-                            'set_n_short',
-                            args: {'n': '${widget.match.currentSetIndex}'},
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          _matchTypeLabelShort(),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-          actions: [
-            IconButton(
-              tooltip: 'ライブ表示',
-              icon: Icon(
-                _liveId != null ? Icons.videocam : Icons.videocam_outlined,
-                color: _liveId != null ? context.colors.danger : null,
-              ),
-              onPressed: _liveIssuing ? null : _onLiveButtonTap,
-            ),
-            // 別のスマホから点数を入れる (入力用 QR / URL)。
-            IconButton(
-              tooltip: '別のスマホから入力',
-              icon: Icon(
-                Icons.phonelink_ring_outlined,
-                color:
-                    (_remoteToken != null && _remoteEnabled)
-                        ? context.colors.accent
-                        : null,
-              ),
-              onPressed: _remoteIssuing ? null : _onRemoteButtonTap,
-            ),
-            // **文字を出さない。** 「戦績確認」の 4 文字が AppBar の幅を
-            // 食っていた (ユーザ要望 2026-11-30)。意味は tooltip に残す。
-            IconButton(
-              tooltip: t.get('match_history'),
-              icon: const Icon(Icons.list_alt),
-              onPressed: _goToHistory,
-            ),
-            // ボタン操作ガイド。**縦横どちらのレイアウトからもここへ移した。**
-            // 点数ボタンの上に 1 行取っていて、その行ぶんスコア表が狭く
-            // なっていた (ユーザ要望 2026-11-30)。
-            IconButton(
-              tooltip: 'ボタン操作ガイド',
-              icon: const Icon(Icons.info_outline),
-              onPressed: () => _showPinTipsDialog(context),
-            ),
-          ],
-        ),
-        body: LayoutBuilder(
-          builder: (_, constraints) {
-            // 横レイアウト判定。キーボード表示で縦幅だけ縮んだ場合は前回判定を維持。
-            final isLandscape = _landscapeDetector.resolve(
-              constraints.maxWidth,
-              constraints.maxHeight,
-            );
-            if (isLandscape) {
-              // ─── 横向きレイアウト ───────────────────────────────────
-              final rightW = (MediaQuery.of(context).size.width * 0.42).clamp(
-                200.0,
-                360.0,
-              );
-              final bottomPad = MediaQuery.of(context).padding.bottom;
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // 左パネル: スコア表示 + プレイヤー情報 + スコアテーブル
-                  Expanded(
-                    child: Column(
-                      children: [
-                        if (!isSelfTurn) _buildScoreSummaryRow(),
-                        _buildPlayerInfoCard(
-                          t,
-                          currentPlayer,
-                          missIcons,
-                          nameColor,
-                          reachMsg,
-                          isSelfTurn,
-                          shouldBlink,
-                          margin: const EdgeInsets.fromLTRB(8, 4, 4, 4),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                        ),
-                        Expanded(child: _buildScoreTable(t, currentPlayer)),
-                      ],
-                    ),
-                  ),
-                  // 右パネル: ピンボタン + コントロール
-                  SizedBox(
-                    width: rightW,
-                    child: SafeArea(
-                      top: false,
-                      bottom: false,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: context.colors.surface,
-                          boxShadow: [
-                            BoxShadow(
-                              color: context.colors.shadow,
-                              blurRadius: 4,
-                              offset: Offset(-2, 0),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          children: [
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(8, 2, 8, 0),
-                                child: LayoutBuilder(
-                                  builder: (_, gc) {
-                                    final cellH = (gc.maxHeight - 6.0 * 2) / 3;
-                                    final cellW = (gc.maxWidth - 6.0 * 3) / 4;
-                                    final aspectRatio = (cellW / cellH).clamp(
-                                      0.8,
-                                      double.infinity,
-                                    );
-                                    return GridView.builder(
-                                      shrinkWrap: true,
-                                      physics:
-                                          const NeverScrollableScrollPhysics(),
-                                      gridDelegate:
-                                          SliverGridDelegateWithFixedCrossAxisCount(
-                                            crossAxisCount: 4,
-                                            mainAxisSpacing: 6,
-                                            crossAxisSpacing: 6,
-                                            childAspectRatio: aspectRatio,
-                                          ),
-                                      itemCount: 12,
-                                      itemBuilder: (c, i) {
-                                        final num = i + 1;
-                                        return _PinButton(
-                                          num: num,
-                                          onTap:
-                                              isSetFinished
-                                                  ? null
-                                                  : (pos) =>
-                                                      _handlePinTap(num, pos),
-                                          onLongPressStart:
-                                              isSetFinished
-                                                  ? null
-                                                  : (details) =>
-                                                      _showAnnotationPickerForNewScore(
-                                                        details.globalPosition,
-                                                        num,
-                                                      ),
-                                          onLongPressMoveUpdate:
-                                              isSetFinished
-                                                  ? null
-                                                  : (details) {
-                                                    _pickerAnnotation.value =
-                                                        _annotationFromOffset(
-                                                          details
-                                                              .offsetFromOrigin,
-                                                        );
-                                                  },
-                                          onLongPressEnd:
-                                              isSetFinished
-                                                  ? null
-                                                  : (details) {
-                                                    final ann =
-                                                        _pickerAnnotation.value;
-                                                    _annotationPickerEntry
-                                                        ?.remove();
-                                                    _annotationPickerEntry =
-                                                        null;
-                                                    _pickerAnnotation.value = 0;
-                                                    _lastTapNum = null;
-                                                    setState(() {
-                                                      selectedSkitels = [num];
-                                                      _throwAnnotation = ann;
-                                                    });
-                                                    _submitThrow();
-                                                  },
-                                          fontSize: 20,
-                                        );
-                                      },
-                                    );
+      child: FoldablePage(
+        dual: true,
+        builder: (context, pane) {
+          final controls = pane == FoldPane.second;
+          return Scaffold(
+            appBar:
+                controls
+                    ? null
+                    : AppBar(
+                      // 試合中は「SET 2」と試合形式「3先」を並べて出す。
+                      // 途中でセット数を延ばせるので、いまどの形式で戦っているかが
+                      // 分からなくなりやすい (ユーザ要望 2026-09-19)。
+                      title:
+                          isSelfTurn
+                              ? Text(
+                                t.get(
+                                  'self5turn_challenge_n',
+                                  args: {
+                                    'n': '${widget.match.currentSetIndex}',
                                   },
                                 ),
+                              )
+                              : Row(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.baseline,
+                                textBaseline: TextBaseline.alphabetic,
+                                children: <Widget>[
+                                  Flexible(
+                                    child: Text(
+                                      t.get(
+                                        'set_n_short',
+                                        args: {
+                                          'n':
+                                              '${widget.match.currentSetIndex}',
+                                        },
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      _matchTypeLabelShort(),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                8,
-                                4,
-                                8,
-                                bottomPad + 6,
-                              ),
+                      actions: [
+                        IconButton(
+                          tooltip: 'ライブ表示',
+                          icon: Icon(
+                            _liveId != null
+                                ? Icons.videocam
+                                : Icons.videocam_outlined,
+                            color:
+                                _liveId != null ? context.colors.danger : null,
+                          ),
+                          onPressed: _liveIssuing ? null : _onLiveButtonTap,
+                        ),
+                        // 別のスマホから点数を入れる (入力用 QR / URL)。
+                        IconButton(
+                          tooltip: '別のスマホから入力',
+                          icon: Icon(
+                            Icons.phonelink_ring_outlined,
+                            color:
+                                (_remoteToken != null && _remoteEnabled)
+                                    ? context.colors.accent
+                                    : null,
+                          ),
+                          onPressed: _remoteIssuing ? null : _onRemoteButtonTap,
+                        ),
+                        // **文字を出さない。** 「戦績確認」の 4 文字が AppBar の幅を
+                        // 食っていた (ユーザ要望 2026-11-30)。意味は tooltip に残す。
+                        IconButton(
+                          tooltip: t.get('match_history'),
+                          icon: const Icon(Icons.list_alt),
+                          onPressed: _goToHistory,
+                        ),
+                        // ボタン操作ガイド。**縦横どちらのレイアウトからもここへ移した。**
+                        // 点数ボタンの上に 1 行取っていて、その行ぶんスコア表が狭く
+                        // なっていた (ユーザ要望 2026-11-30)。
+                        IconButton(
+                          tooltip: 'ボタン操作ガイド',
+                          icon: const Icon(Icons.info_outline),
+                          onPressed: () => _showPinTipsDialog(context),
+                        ),
+                      ],
+                    ),
+            body: LayoutBuilder(
+              builder: (_, constraints) {
+                // 横レイアウト判定。キーボード表示で縦幅だけ縮んだ場合は前回判定を維持。
+                final isLandscape =
+                    pane == FoldPane.single &&
+                    (constraints.maxWidth >= 720 ||
+                        _landscapeDetector.resolve(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        ));
+                if (pane != FoldPane.single || isLandscape) {
+                  // ─── 横向きレイアウト ───────────────────────────────────
+                  final rightW =
+                      controls
+                          ? constraints.maxWidth
+                          : (constraints.maxWidth * 0.42).clamp(200.0, 360.0);
+                  final bottomPad = MediaQuery.of(context).padding.bottom;
+                  return SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // 左パネル: スコア表示 + プレイヤー情報 + スコアテーブル
+                        if (!controls)
+                          Expanded(
+                            child: SafeArea(
+                              top: false,
                               child: Column(
                                 children: [
-                                  if (_hasMatchTimeLimit) ...[
-                                    _buildMatchTimerWidget(t, fontSize: 24),
-                                    const SizedBox(height: 4),
+                                  if (!isSelfTurn) _buildScoreSummaryRow(),
+                                  _buildPlayerInfoCard(
+                                    t,
+                                    currentPlayer,
+                                    missIcons,
+                                    nameColor,
+                                    reachMsg,
+                                    isSelfTurn,
+                                    shouldBlink,
+                                    margin: const EdgeInsets.fromLTRB(
+                                      8,
+                                      4,
+                                      4,
+                                      4,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _buildScoreTable(t, currentPlayer),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        // 右パネル: ピンボタン + コントロール
+                        if (pane != FoldPane.first)
+                          SizedBox(
+                            width: rightW,
+                            child: SafeArea(
+                              top: controls,
+                              bottom: false,
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: context.colors.surface,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: context.colors.shadow,
+                                      blurRadius: 4,
+                                      offset: Offset(-2, 0),
+                                    ),
                                   ],
-                                  if (_shouldShowEarlyEnd()) ...[
-                                    SizedBox(
-                                      width: double.infinity,
-                                      child: ElevatedButton(
-                                        onPressed: _earlyEnd,
-                                        style: ElevatedButton.styleFrom(
-                                          minimumSize: const Size(0, 36),
-                                          backgroundColor:
-                                              context.colors.warning,
-                                          foregroundColor:
-                                              context.colors.onWarning,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                          ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          8,
+                                          2,
+                                          8,
+                                          0,
                                         ),
-                                        child: Text(
-                                          t.get('early_end'),
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.bold,
-                                          ),
+                                        child: LayoutBuilder(
+                                          builder: (_, gc) {
+                                            final cellH =
+                                                (gc.maxHeight - 6.0 * 2) / 3;
+                                            final cellW =
+                                                (gc.maxWidth - 6.0 * 3) / 4;
+                                            final aspectRatio = (cellW / cellH)
+                                                .clamp(0.8, double.infinity);
+                                            return GridView.builder(
+                                              shrinkWrap: true,
+                                              physics:
+                                                  const NeverScrollableScrollPhysics(),
+                                              gridDelegate:
+                                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                                    crossAxisCount: 4,
+                                                    mainAxisSpacing: 6,
+                                                    crossAxisSpacing: 6,
+                                                    childAspectRatio:
+                                                        aspectRatio,
+                                                  ),
+                                              itemCount: 12,
+                                              itemBuilder: (c, i) {
+                                                final num = i + 1;
+                                                return _PinButton(
+                                                  num: num,
+                                                  onTap:
+                                                      isSetFinished
+                                                          ? null
+                                                          : (pos) =>
+                                                              _handlePinTap(
+                                                                num,
+                                                                pos,
+                                                              ),
+                                                  onLongPressStart:
+                                                      isSetFinished
+                                                          ? null
+                                                          : (
+                                                            details,
+                                                          ) => _showAnnotationPickerForNewScore(
+                                                            details
+                                                                .globalPosition,
+                                                            num,
+                                                          ),
+                                                  onLongPressMoveUpdate:
+                                                      isSetFinished
+                                                          ? null
+                                                          : (details) {
+                                                            _pickerAnnotation
+                                                                    .value =
+                                                                _annotationFromOffset(
+                                                                  details
+                                                                      .offsetFromOrigin,
+                                                                );
+                                                          },
+                                                  onLongPressEnd:
+                                                      isSetFinished
+                                                          ? null
+                                                          : (details) {
+                                                            final ann =
+                                                                _pickerAnnotation
+                                                                    .value;
+                                                            _annotationPickerEntry
+                                                                ?.remove();
+                                                            _annotationPickerEntry =
+                                                                null;
+                                                            _pickerAnnotation
+                                                                .value = 0;
+                                                            _lastTapNum = null;
+                                                            setState(() {
+                                                              selectedSkitels =
+                                                                  [num];
+                                                              _throwAnnotation =
+                                                                  ann;
+                                                            });
+                                                            _submitThrow();
+                                                          },
+                                                  fontSize: 20,
+                                                );
+                                              },
+                                            );
+                                          },
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(height: 4),
-                                  ],
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.center,
-                                    children: [
-                                      Expanded(
-                                        child: OutlinedButton(
-                                          onPressed: _undo,
-                                          style: OutlinedButton.styleFrom(
-                                            minimumSize: const Size(0, 40),
-                                            foregroundColor:
-                                                context.colors.danger,
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 2,
+                                    Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        8,
+                                        4,
+                                        8,
+                                        bottomPad + 6,
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          if (_hasMatchTimeLimit) ...[
+                                            _buildMatchTimerWidget(
+                                              t,
+                                              fontSize: 24,
                                             ),
-                                          ),
-                                          child: Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
+                                            const SizedBox(height: 4),
+                                          ],
+                                          if (_shouldShowEarlyEnd()) ...[
+                                            SizedBox(
+                                              width: double.infinity,
+                                              child: ElevatedButton(
+                                                onPressed: _earlyEnd,
+                                                style: ElevatedButton.styleFrom(
+                                                  minimumSize: const Size(
+                                                    0,
+                                                    36,
+                                                  ),
+                                                  backgroundColor:
+                                                      context.colors.warning,
+                                                  foregroundColor:
+                                                      context.colors.onWarning,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 4,
+                                                      ),
+                                                ),
+                                                child: Text(
+                                                  t.get('early_end'),
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                          ],
+                                          Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.center,
                                             children: [
-                                              const Icon(Icons.undo, size: 16),
-                                              Text(
-                                                ' ${t.get('undo')}',
-                                                style: const TextStyle(
+                                              Expanded(
+                                                child: OutlinedButton(
+                                                  onPressed: _undo,
+                                                  style: OutlinedButton.styleFrom(
+                                                    minimumSize: const Size(
+                                                      0,
+                                                      40,
+                                                    ),
+                                                    foregroundColor:
+                                                        context.colors.danger,
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 2,
+                                                        ),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      const Icon(
+                                                        Icons.undo,
+                                                        size: 16,
+                                                      ),
+                                                      Text(
+                                                        ' ${t.get('undo')}',
+                                                        style: const TextStyle(
+                                                          fontSize: 13,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Expanded(
+                                                child: _FaultButtonWithHillu37(
+                                                  onFault: () {
+                                                    if (isSetFinished) return;
+                                                    setState(
+                                                      () =>
+                                                          selectedSkitels = [],
+                                                    );
+                                                    _submitThrow();
+                                                  },
+                                                  onHillu37: _handle37RuleFault,
+                                                  minHeight: 40,
                                                   fontSize: 13,
                                                 ),
                                               ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: _FaultButtonWithHillu37(
-                                          onFault: () {
-                                            if (isSetFinished) return;
-                                            setState(
-                                              () => selectedSkitels = [],
-                                            );
-                                            _submitThrow();
-                                          },
-                                          onHillu37: _handle37RuleFault,
-                                          minHeight: 40,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      GestureDetector(
-                                        onTap: _resetElapsedTimer,
-                                        child: SizedBox(
-                                          width: 72,
-                                          child: Column(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              Text(
-                                                '$_elapsedSeconds',
-                                                style: TextStyle(
-                                                  fontSize: 26,
-                                                  fontFamily: 'Courier',
-                                                  fontWeight: FontWeight.w900,
-                                                  color:
-                                                      _elapsedSeconds >= 60
-                                                          ? context
-                                                              .colors
-                                                              .danger
-                                                          : context.colors.ink,
-                                                  letterSpacing: 1,
-                                                ),
-                                              ),
-                                              Text(
-                                                'sec',
-                                                style: TextStyle(
-                                                  fontSize: 9,
-                                                  color:
-                                                      context.colors.inkMuted,
+                                              const SizedBox(width: 6),
+                                              GestureDetector(
+                                                onTap: _resetElapsedTimer,
+                                                child: SizedBox(
+                                                  width: 72,
+                                                  child: Column(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      Text(
+                                                        '$_elapsedSeconds',
+                                                        style: TextStyle(
+                                                          fontSize: 26,
+                                                          fontFamily: 'Courier',
+                                                          fontWeight:
+                                                              FontWeight.w900,
+                                                          color:
+                                                              _elapsedSeconds >=
+                                                                      60
+                                                                  ? context
+                                                                      .colors
+                                                                      .danger
+                                                                  : context
+                                                                      .colors
+                                                                      .ink,
+                                                          letterSpacing: 1,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        'sec',
+                                                        style: TextStyle(
+                                                          fontSize: 9,
+                                                          color:
+                                                              context
+                                                                  .colors
+                                                                  .inkMuted,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ],
                                           ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                }
+
+                // ─── 縦向きレイアウト（変更なし）────────────────────────────
+                return Column(
+                  children: [
+                    if (!isSelfTurn) _buildScoreSummaryRow(),
+                    _buildPlayerInfoCard(
+                      t,
+                      currentPlayer,
+                      missIcons,
+                      nameColor,
+                      reachMsg,
+                      isSelfTurn,
+                      shouldBlink,
+                    ),
+                    Expanded(child: _buildScoreTable(t, currentPlayer)),
+                    Container(
+                      // **下の余白は端末に聞く。固定値にしない。**
+                      //
+                      // この Scaffold には SafeArea が無く、Android 側は
+                      // MainActivity で enableEdgeToEdge() を呼んでいるので、
+                      // システム領域はこちらで避けないと重なる。3 ボタン
+                      // ナビゲーションだと 48dp あり、固定の 16 では「戻る」
+                      // や fault がナビゲーションバーに潜り込む
+                      // (codex 指摘 2026-11-30)。
+                      //
+                      // 元は 32 の決め打ちだった。iPhone のホームインジケータ
+                      // (34pt) にはたまたま足りていたが、根拠が無い。
+                      padding: EdgeInsets.fromLTRB(
+                        12,
+                        12,
+                        12,
+                        max(12.0, MediaQuery.of(context).viewPadding.bottom),
+                      ),
+                      decoration: BoxDecoration(
+                        color: context.colors.surface,
+                        boxShadow: [
+                          BoxShadow(
+                            color: context.colors.shadow,
+                            blurRadius: 4,
+                            offset: Offset(0, -2),
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        children: [
+                          if (_hasMatchTimeLimit) ...[
+                            _buildMatchTimerWidget(t, fontSize: 30),
+                            const SizedBox(height: 8),
+                          ],
+                          LayoutBuilder(
+                            builder: (_, gc) {
+                              // 点数ボタングリッド: 4列×3行（1-12）
+                              //
+                              // **ボタンの高さを決めているのは maxGridH では
+                              // ない。** GridView は幅から 1 マスの幅を出し、
+                              // 高さを `幅 / childAspectRatio` で決める。
+                              // maxGridH は比を求めるのに使うだけで、スマホでは
+                              // 自然な比が必ず下限 (1.5) を下回るので、実際の
+                              // 高さは `幅 / 1.5` になる。元の式は要するに
+                              // **min(自然な高さ, 幅 / 1.5)** だった。
+                              //
+                              // そこから 2 割詰める (ユーザ要望 2026-11-30:
+                              // スコア表示の領域が狭すぎる)。表は Expanded な
+                              // ので、空けたぶんがそのまま表の高さになる。
+                              //
+                              // **押せる大きさは割らない。** 幅の狭い端末
+                              // (360pt など) では 2 割引くと 44pt を下回る。
+                              // 下限を切ると押しにくくなるので床を張る。
+                              final maxGridH =
+                                  MediaQuery.of(context).size.height * 0.392;
+                              final naturalH = (maxGridH - 8.0 * 2) / 3;
+                              final cellW = (gc.maxWidth - 8.0 * 3) / 4;
+                              final cellH = pinButtonHeight(
+                                naturalH: naturalH,
+                                cellW: cellW,
+                              );
+                              final aspectRatio = cellW / cellH;
+                              return GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: 4,
+                                      mainAxisSpacing: 8,
+                                      crossAxisSpacing: 8,
+                                      childAspectRatio: aspectRatio,
+                                    ),
+                                itemCount: 12,
+                                itemBuilder: (c, i) {
+                                  final num = i + 1;
+                                  return _PinButton(
+                                    num: num,
+                                    onTap:
+                                        isSetFinished
+                                            ? null
+                                            : (pos) => _handlePinTap(num, pos),
+                                    onLongPressStart:
+                                        isSetFinished
+                                            ? null
+                                            : (details) =>
+                                                _showAnnotationPickerForNewScore(
+                                                  details.globalPosition,
+                                                  num,
+                                                ),
+                                    onLongPressMoveUpdate:
+                                        isSetFinished
+                                            ? null
+                                            : (details) {
+                                              _pickerAnnotation.value =
+                                                  _annotationFromOffset(
+                                                    details.offsetFromOrigin,
+                                                  );
+                                            },
+                                    onLongPressEnd:
+                                        isSetFinished
+                                            ? null
+                                            : (details) {
+                                              final ann =
+                                                  _pickerAnnotation.value;
+                                              _annotationPickerEntry?.remove();
+                                              _annotationPickerEntry = null;
+                                              _pickerAnnotation.value = 0;
+                                              _lastTapNum = null;
+                                              setState(() {
+                                                selectedSkitels = [num];
+                                                _throwAnnotation = ann;
+                                              });
+                                              _submitThrow();
+                                            },
+                                    fontSize: 26,
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          if (_shouldShowEarlyEnd()) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton(
+                                onPressed: _earlyEnd,
+                                style: ElevatedButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                  backgroundColor: context.colors.warning,
+                                  foregroundColor: context.colors.onWarning,
+                                ),
+                                child: Text(
+                                  t.get('early_end'),
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: _undo,
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(0, 50),
+                                    foregroundColor: context.colors.danger,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(Icons.undo, size: 20),
+                                      Text(
+                                        ' ${t.get('undo')}',
+                                        style: const TextStyle(fontSize: 15),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _FaultButtonWithHillu37(
+                                  onFault: () {
+                                    if (isSetFinished) return;
+                                    setState(() => selectedSkitels = []);
+                                    _submitThrow();
+                                  },
+                                  onHillu37: _handle37RuleFault,
+                                  minHeight: 50,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              GestureDetector(
+                                onTap: _resetElapsedTimer,
+                                child: SizedBox(
+                                  width: 100,
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        '$_elapsedSeconds',
+                                        style: TextStyle(
+                                          fontSize: 32,
+                                          fontFamily: 'Courier',
+                                          fontWeight: FontWeight.w900,
+                                          color:
+                                              _elapsedSeconds >= 60
+                                                  ? context.colors.danger
+                                                  : context.colors.ink,
+                                          letterSpacing: 1,
+                                        ),
+                                      ),
+                                      Text(
+                                        'sec',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: context.colors.inkMuted,
                                         ),
                                       ),
                                     ],
                                   ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            }
-
-            // ─── 縦向きレイアウト（変更なし）────────────────────────────
-            return Column(
-              children: [
-                if (!isSelfTurn) _buildScoreSummaryRow(),
-                _buildPlayerInfoCard(
-                  t,
-                  currentPlayer,
-                  missIcons,
-                  nameColor,
-                  reachMsg,
-                  isSelfTurn,
-                  shouldBlink,
-                ),
-                Expanded(child: _buildScoreTable(t, currentPlayer)),
-                Container(
-                  // **下の余白は端末に聞く。固定値にしない。**
-                  //
-                  // この Scaffold には SafeArea が無く、Android 側は
-                  // MainActivity で enableEdgeToEdge() を呼んでいるので、
-                  // システム領域はこちらで避けないと重なる。3 ボタン
-                  // ナビゲーションだと 48dp あり、固定の 16 では「戻る」
-                  // や fault がナビゲーションバーに潜り込む
-                  // (codex 指摘 2026-11-30)。
-                  //
-                  // 元は 32 の決め打ちだった。iPhone のホームインジケータ
-                  // (34pt) にはたまたま足りていたが、根拠が無い。
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    12,
-                    12,
-                    max(12.0, MediaQuery.of(context).viewPadding.bottom),
-                  ),
-                  decoration: BoxDecoration(
-                    color: context.colors.surface,
-                    boxShadow: [
-                      BoxShadow(
-                        color: context.colors.shadow,
-                        blurRadius: 4,
-                        offset: Offset(0, -2),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    children: [
-                      if (_hasMatchTimeLimit) ...[
-                        _buildMatchTimerWidget(t, fontSize: 30),
-                        const SizedBox(height: 8),
-                      ],
-                      LayoutBuilder(
-                        builder: (_, gc) {
-                          // 点数ボタングリッド: 4列×3行（1-12）
-                          //
-                          // **ボタンの高さを決めているのは maxGridH では
-                          // ない。** GridView は幅から 1 マスの幅を出し、
-                          // 高さを `幅 / childAspectRatio` で決める。
-                          // maxGridH は比を求めるのに使うだけで、スマホでは
-                          // 自然な比が必ず下限 (1.5) を下回るので、実際の
-                          // 高さは `幅 / 1.5` になる。元の式は要するに
-                          // **min(自然な高さ, 幅 / 1.5)** だった。
-                          //
-                          // そこから 2 割詰める (ユーザ要望 2026-11-30:
-                          // スコア表示の領域が狭すぎる)。表は Expanded な
-                          // ので、空けたぶんがそのまま表の高さになる。
-                          //
-                          // **押せる大きさは割らない。** 幅の狭い端末
-                          // (360pt など) では 2 割引くと 44pt を下回る。
-                          // 下限を切ると押しにくくなるので床を張る。
-                          final maxGridH =
-                              MediaQuery.of(context).size.height * 0.392;
-                          final naturalH = (maxGridH - 8.0 * 2) / 3;
-                          final cellW = (gc.maxWidth - 8.0 * 3) / 4;
-                          final cellH = pinButtonHeight(
-                            naturalH: naturalH,
-                            cellW: cellW,
-                          );
-                          final aspectRatio = cellW / cellH;
-                          return GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 4,
-                                  mainAxisSpacing: 8,
-                                  crossAxisSpacing: 8,
-                                  childAspectRatio: aspectRatio,
-                                ),
-                            itemCount: 12,
-                            itemBuilder: (c, i) {
-                              final num = i + 1;
-                              return _PinButton(
-                                num: num,
-                                onTap:
-                                    isSetFinished
-                                        ? null
-                                        : (pos) => _handlePinTap(num, pos),
-                                onLongPressStart:
-                                    isSetFinished
-                                        ? null
-                                        : (details) =>
-                                            _showAnnotationPickerForNewScore(
-                                              details.globalPosition,
-                                              num,
-                                            ),
-                                onLongPressMoveUpdate:
-                                    isSetFinished
-                                        ? null
-                                        : (details) {
-                                          _pickerAnnotation
-                                              .value = _annotationFromOffset(
-                                            details.offsetFromOrigin,
-                                          );
-                                        },
-                                onLongPressEnd:
-                                    isSetFinished
-                                        ? null
-                                        : (details) {
-                                          final ann = _pickerAnnotation.value;
-                                          _annotationPickerEntry?.remove();
-                                          _annotationPickerEntry = null;
-                                          _pickerAnnotation.value = 0;
-                                          _lastTapNum = null;
-                                          setState(() {
-                                            selectedSkitels = [num];
-                                            _throwAnnotation = ann;
-                                          });
-                                          _submitThrow();
-                                        },
-                                fontSize: 26,
-                              );
-                            },
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      if (_shouldShowEarlyEnd()) ...[
-                        SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            onPressed: _earlyEnd,
-                            style: ElevatedButton.styleFrom(
-                              minimumSize: const Size(0, 48),
-                              backgroundColor: context.colors.warning,
-                              foregroundColor: context.colors.onWarning,
-                            ),
-                            child: Text(
-                              t.get('early_end'),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: OutlinedButton(
-                              onPressed: _undo,
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 50),
-                                foregroundColor: context.colors.danger,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
                                 ),
                               ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Icon(Icons.undo, size: 20),
-                                  Text(
-                                    ' ${t.get('undo')}',
-                                    style: const TextStyle(fontSize: 15),
-                                  ),
-                                ],
-                              ),
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _FaultButtonWithHillu37(
-                              onFault: () {
-                                if (isSetFinished) return;
-                                setState(() => selectedSkitels = []);
-                                _submitThrow();
-                              },
-                              onHillu37: _handle37RuleFault,
-                              minHeight: 50,
-                              fontSize: 15,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: _resetElapsedTimer,
-                            child: SizedBox(
-                              width: 100,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    '$_elapsedSeconds',
-                                    style: TextStyle(
-                                      fontSize: 32,
-                                      fontFamily: 'Courier',
-                                      fontWeight: FontWeight.w900,
-                                      color:
-                                          _elapsedSeconds >= 60
-                                              ? context.colors.danger
-                                              : context.colors.ink,
-                                      letterSpacing: 1,
-                                    ),
-                                  ),
-                                  Text(
-                                    'sec',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: context.colors.inkMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                          const SizedBox(height: 6),
+                          Text(
+                            t.get('app_title'),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: context.colors.inkMuted,
+                              fontWeight: FontWeight.w300,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        t.get('app_title'),
-                        style: TextStyle(
-                          fontSize: 10,
-                          color: context.colors.inkMuted,
-                          fontWeight: FontWeight.w300,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
       ),
     ); // PopScope
   }
@@ -8962,7 +9099,9 @@ class HistoryPage extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FoldablePage(builder: (context, _) => _page(context));
+  Widget _page(BuildContext context) {
     final t = L10n.of(context);
     final dateFormat = DateFormat('yyyy/MM/dd HH:mm');
     final allPlayers = players ?? match?.players ?? [];
@@ -9252,7 +9391,9 @@ class _GlobalHistoryPageState extends State<GlobalHistoryPage> {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FoldablePage(builder: (context, _) => _page(context));
+  Widget _page(BuildContext context) {
     final t = L10n.of(context);
     return Scaffold(
       appBar: AppBar(title: Text(t.get('match_history'))),
@@ -9698,7 +9839,9 @@ class HelpPage extends StatelessWidget {
   const HelpPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FoldablePage(builder: (context, _) => _page(context));
+  Widget _page(BuildContext context) {
     final t = L10n.of(context);
     final isJa = Localizations.localeOf(context).languageCode == 'ja';
 
