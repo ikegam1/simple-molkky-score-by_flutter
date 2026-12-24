@@ -7,6 +7,7 @@ import '../logic/remote_input.dart';
 import '../logic/remote_voice_input.dart';
 import '../logic/voice_score.dart';
 import '../models/live_match.dart';
+import '../widgets/foldable_page.dart';
 import '../services/live_match_service.dart';
 import '../services/remote_input_service.dart';
 import '../ui/app_colors.dart';
@@ -590,37 +591,48 @@ class _RemotePadPageState extends State<RemotePadPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FoldablePage(
+    splitWide: true,
+    dual: _match != null && !_loading && _error == null,
+    builder: _page,
+  );
+
+  Widget _page(BuildContext context, FoldPane pane) {
     final c = context.colors;
     return Scaffold(
       backgroundColor: c.page,
-      appBar: AppBar(
-        title: const Text('スコア入力'),
-        centerTitle: false,
-        actions: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(right: AppSpace.md),
-            child: Center(
-              child: Text(
-                widget.version == null
-                    ? 'Easy Molkky Score'
-                    : 'Easy Molkky Score ${widget.version}',
-                key: const ValueKey<String>('remote-version'),
-                style: TextStyle(fontSize: 12, color: c.inkMuted),
+      appBar:
+          pane == FoldPane.second
+              ? null
+              : AppBar(
+                title: const Text('スコア入力'),
+                centerTitle: false,
+                actions: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpace.md),
+                    child: Center(
+                      child: Text(
+                        widget.version == null
+                            ? 'Easy Molkky Score'
+                            : 'Easy Molkky Score ${widget.version}',
+                        key: const ValueKey<String>('remote-version'),
+                        style: TextStyle(fontSize: 12, color: c.inkMuted),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ),
-        ],
-      ),
-      body: SafeArea(child: _buildBody(context)),
+      body: SafeArea(child: _buildBody(context, pane)),
     );
   }
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(BuildContext context, FoldPane pane) {
     final c = context.colors;
     // 描き直すのは状態が変わったときなので、ここで鍵を取り直す
     // (0.5 秒の取りに行く間に始まって終わった「入力できない間」も拾う)。
-    if (_voiceOn) _voiceInput.observeState(_voiceStateKey());
+    if (pane != FoldPane.second && _voiceOn) {
+      _voiceInput.observeState(_voiceStateKey());
+    }
     if (_error != null) {
       return _Message(icon: Icons.link_off, text: _error!);
     }
@@ -631,7 +643,7 @@ class _RemotePadPageState extends State<RemotePadPage> {
     final blocked = _blockedReason();
     final canPress = blocked == null && _send != RemoteSendState.sending;
     // ボタンが止まると長押しの終わりが届かない。ピッカーを残さない。
-    if (!canPress && _picker != null) {
+    if (pane != FoldPane.second && !canPress && _picker != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _dismissPicker();
       });
@@ -646,116 +658,143 @@ class _RemotePadPageState extends State<RemotePadPage> {
         // 小さい画面ではボタンを低くする (8 人ぶんの点と並べても収まるよう)。
         final rows = (m.players.length + 3) ~/ 4;
         // タイルは名前・点・直近 3 投の 3 段 (約 64px)。
-        final fixed = 92.0 + rows * 64.0 + 40 + AppSpace.sm * 3 + 60 + 40;
+        final fixed =
+            pane == FoldPane.second
+                ? 32.0
+                : 92.0 + rows * 64.0 + 40 + AppSpace.sm * 3 + 60 + 40;
         final keyHeight = ((box.maxHeight - fixed) / 4.4).clamp(38.0, 64.0);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            // ── いまの番 ─────────────────────────────────────
-            Container(
-              key: const ValueKey<String>('remote-current'),
-              margin: const EdgeInsets.fromLTRB(
-                AppSpace.md,
-                AppSpace.md,
-                AppSpace.md,
-                AppSpace.sm,
-              ),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpace.lg,
-                vertical: AppSpace.md,
-              ),
-              decoration: BoxDecoration(
-                color: c.turnHighlight,
-                borderRadius: AppRadius.cardAll,
-                border: Border.all(color: c.turnHighlightBorder, width: 1.5),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          'SET ${m.currentSetIndex} ・ ターン ${m.currentTurnInSet}',
-                          style: TextStyle(fontSize: 12, color: c.inkSecondary),
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: box.maxHeight),
+            child: Column(
+              mainAxisAlignment:
+                  pane == FoldPane.second
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (pane != FoldPane.second)
+                  // 余った高さは点数ボタンの直前だけに置く。
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // ── いまの番 ─────────────────────────────────────
+                      Container(
+                        key: const ValueKey<String>('remote-current'),
+                        margin: const EdgeInsets.fromLTRB(
+                          AppSpace.md,
+                          AppSpace.md,
+                          AppSpace.md,
+                          AppSpace.sm,
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$who の番',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: AppWeight.bold,
-                            color: c.ink,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.lg,
+                          vertical: AppSpace.md,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.turnHighlight,
+                          borderRadius: AppRadius.cardAll,
+                          border: Border.all(
+                            color: c.turnHighlightBorder,
+                            width: 1.5,
                           ),
                         ),
-                      ],
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    'SET ${m.currentSetIndex} ・ ターン ${m.currentTurnInSet}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.inkSecondary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$who の番',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: AppWeight.bold,
+                                      color: c.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (current != null)
+                              Text(
+                                '${current.currentScore}',
+                                style: TextStyle(
+                                  fontSize: 36,
+                                  fontWeight: AppWeight.numeral,
+                                  color: c.accentInk,
+                                  fontFeatures: kTabularFigures,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      // ── 全員の点 (8 人まで) ─────────────────────────────
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpace.md,
+                        ),
+                        child: _PlayerGrid(match: m),
+                      ),
+                      const SizedBox(height: AppSpace.sm),
+                      // ── 送った入力の行方 ───────────────────────────────
+                      _StatusBar(
+                        blocked: blocked,
+                        send: _send,
+                        label: _sentLabel,
+                        byVoice: _sentByVoice,
+                      ),
+                      // ── 音声入力 ─────────────────────────────────────
+                      if (_voice.supported)
+                        _VoiceRow(
+                          on: _voiceOn,
+                          status: _voiceStatus,
+                          onChanged: _setVoice,
+                        ),
+                    ],
+                  ),
+                if (pane != FoldPane.first)
+                  // ── 点数ボタン ───────────────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpace.md,
+                      0,
+                      AppSpace.md,
+                      AppSpace.md,
+                    ),
+                    child: _Keypad(
+                      keyHeight: keyHeight,
+                      enabled: canPress,
+                      onKeyTap: _onKeyTap,
+                      onKeyLongPressStart: _onKeyLongPressStart,
+                      onKeyLongPressMove: _onKeyLongPressMove,
+                      onKeyLongPressCancel: _onKeyLongPressCancel,
+                      onKeyLongPressEnd: _onKeyLongPressEnd,
+                      onMiss: () {
+                        _device.onUserGesture();
+                        if (_waitingSecondTap || _pickerKeyNum != null) return;
+                        _press(RemoteCommandType.score, 0);
+                      },
+                      onUndo: () {
+                        _device.onUserGesture();
+                        if (_waitingSecondTap || _pickerKeyNum != null) return;
+                        _press(RemoteCommandType.undo, 0);
+                      },
                     ),
                   ),
-                  if (current != null)
-                    Text(
-                      '${current.currentScore}',
-                      style: TextStyle(
-                        fontSize: 36,
-                        fontWeight: AppWeight.numeral,
-                        color: c.accentInk,
-                        fontFeatures: kTabularFigures,
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
-            // ── 全員の点 (8 人まで) ─────────────────────────────
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
-              child: _PlayerGrid(match: m),
-            ),
-            const SizedBox(height: AppSpace.sm),
-            // ── 送った入力の行方 ───────────────────────────────
-            _StatusBar(
-              blocked: blocked,
-              send: _send,
-              label: _sentLabel,
-              byVoice: _sentByVoice,
-            ),
-            // ── 音声入力 ─────────────────────────────────────
-            if (_voice.supported)
-              _VoiceRow(
-                on: _voiceOn,
-                status: _voiceStatus,
-                onChanged: _setVoice,
-              ),
-            const Spacer(),
-            // ── 点数ボタン ───────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpace.md,
-                0,
-                AppSpace.md,
-                AppSpace.md,
-              ),
-              child: _Keypad(
-                keyHeight: keyHeight,
-                enabled: canPress,
-                onKeyTap: _onKeyTap,
-                onKeyLongPressStart: _onKeyLongPressStart,
-                onKeyLongPressMove: _onKeyLongPressMove,
-                onKeyLongPressCancel: _onKeyLongPressCancel,
-                onKeyLongPressEnd: _onKeyLongPressEnd,
-                onMiss: () {
-                  _device.onUserGesture();
-                  if (_waitingSecondTap || _pickerKeyNum != null) return;
-                  _press(RemoteCommandType.score, 0);
-                },
-                onUndo: () {
-                  _device.onUserGesture();
-                  if (_waitingSecondTap || _pickerKeyNum != null) return;
-                  _press(RemoteCommandType.undo, 0);
-                },
-              ),
-            ),
-          ],
+          ),
         );
       },
     );
